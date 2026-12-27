@@ -28,6 +28,8 @@ import {
 } from '../modFiles';
 import {
   DETONATE_STATUSES,
+  EFFECT_STATUSES,
+  TREASURE_FAMILIAR_KEYS,
   ELEMENTS,
   PASSIVE_SPECS,
   TESTED_STAT_SPECS,
@@ -190,6 +192,20 @@ function guessPrefix(entry: Entry, path: string): string | null {
   return null;
 }
 
+/** Keeps only the statuses the game accepts in `kinds`. Returns the same object when nothing is wrong. */
+function repairKinds(effect: Entry): Entry {
+  if (effect.kinds === undefined) return effect;
+  const allowed = EFFECT_STATUSES[String(effect.kind)];
+  if (!allowed) {
+    const { kinds: _, ...rest } = effect;
+    return rest;
+  }
+  const before = (Array.isArray(effect.kinds) ? effect.kinds : [effect.kinds]).map(String);
+  const kept = [...new Set(before)].filter((k) => allowed.includes(k));
+  if (kept.length === before.length) return effect;
+  return { ...effect, kinds: kept.length > 0 ? kept : [allowed[0]] };
+}
+
 function normalizeEntry(
   raw: Entry,
   modId: string,
@@ -309,6 +325,14 @@ function normalizeEntry(
         skill.skill_type = 'attack';
         note('skill_type');
       }
+      const effects = Array.isArray(skill.effects) ? skill.effects : [skill.effects];
+      if (effects.some((e) => isObject(e) && repairKinds(e) !== e)) {
+        const repaired = effects.map((e) => (isObject(e) ? repairKinds(e) : e));
+        skill.effects = Array.isArray(skill.effects) ? repaired : repaired[0];
+        touched = true;
+        const now = repaired.filter(isObject).filter((e) => e.kinds !== undefined).map((e) => `${String(e.kind)}: ${String(e.kinds)}`);
+        log('structure', t(`${entryId}: sửa kinds không hợp lệ của hiệu ứng (${now.join('; ') || 'đã bỏ'}).`, `${entryId}: corrected effect kinds the game does not accept (${now.join('; ') || 'removed'}).`));
+      }
       const shape = readSkillShape(skill);
       if (!(Number(skill.skill_power) > 0)) {
         skill.skill_power = roundNum(skillShapeCost(shape), 2);
@@ -321,6 +345,26 @@ function normalizeEntry(
       return skill;
     });
     if (touched) entry.skills = Array.isArray(entry.skills) ? fixed : fixed[0];
+  }
+
+  if (entry.type !== 'artifact' || skills.length > 0) {
+    const removed = new Set<string>();
+    const strip = (familiar: unknown) => {
+      if (!isObject(familiar)) return familiar;
+      const kept = { ...familiar };
+      for (const key of TREASURE_FAMILIAR_KEYS) {
+        if (!(key in kept)) continue;
+        delete kept[key];
+        removed.add(key);
+      }
+      return kept;
+    };
+    const familiar = Array.isArray(entry.familiar) ? entry.familiar.map(strip) : strip(entry.familiar);
+    if (removed.size > 0) {
+      entry.familiar = familiar;
+      const keys = [...removed].join(', ');
+      log('structure', t(`${entryId}: bỏ familiar.${keys}, chỉ có tác dụng trên artifact không có chiêu.`, `${entryId}: removed familiar.${keys}, which only works on artifacts without a skill.`));
+    }
   }
   return entry;
 }

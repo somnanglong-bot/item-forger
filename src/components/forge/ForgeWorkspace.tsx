@@ -456,6 +456,11 @@ export function ForgeWorkspace() {
                 'Giảm chi phí ngự lực của một loại linh sủng. Luyện Hồn Quyết của game dùng soul, giảm 20%, kèm tag familiar và ghost. Các loại khác chưa được thử.',
                 'Lowers the control cost of one kind of familiar. The base technique Luyện Hồn Quyết uses soul and shows −20% in game. It also has the tags familiar and ghost. Other kinds are untested.',
               )}
+              hint={
+                item.familiarKind && role === 'magic_tool'
+                  ? t('không giảm chi phí khi vật phẩm có chiêu', 'no discount while the item has a skill')
+                  : null
+              }
             >
               <select
                 className="field-input"

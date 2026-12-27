@@ -12,10 +12,12 @@ import { t } from '../i18n';
 import {
   PASSIVE_SPECS,
   TESTED_STAT_SPECS,
+  TREASURE_FAMILIAR_KEYS,
   type StageRow,
   assignSlugs,
   computeUpgradeStages,
   extraEffects,
+  roleOfDraft,
   roundNum,
   sanitizeSlug,
 } from '../rules/gameRules';
@@ -132,6 +134,16 @@ function buildSkill(item: ItemDraft, stage: StageRow, source: Entry): Entry {
   return out;
 }
 
+function buildFamiliar(item: ItemDraft, source: unknown): unknown {
+  if (!item.familiarKind) return undefined;
+  if (source === item.familiarKind) return source;
+  const sourceMap = asObject(source);
+  const familiar: Entry =
+    sourceMap.type === item.familiarKind ? { ...sourceMap } : { type: item.familiarKind, discount: true };
+  if (roleOfDraft(item) !== 'treasure') for (const key of TREASURE_FAMILIAR_KEYS) delete familiar[key];
+  return familiar;
+}
+
 export interface BuiltStage {
   slugWithStage: string;
   itemId: string;
@@ -165,10 +177,9 @@ export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug
     put(entry, 'tag', tags.length > 0 ? tags : undefined);
     put(entry, 'weapon_kind', item.type === 'artifact' && item.weaponKind ? item.weaponKind : undefined);
 
-    const sourceFamiliar = asObject(source.familiar);
-    if (!item.familiarKind) delete entry.familiar;
-    else if (sourceFamiliar.type !== item.familiarKind && source.familiar !== item.familiarKind) {
-      entry.familiar = { type: item.familiarKind, discount: true };
+    // A list of familiar kinds is not shown in the form and stays as it is.
+    if (!Array.isArray(source.familiar) || item.familiarKind) {
+      put(entry, 'familiar', buildFamiliar(item, source.familiar));
     }
 
     put(entry, 'spiritual_power', stage.spiritualPower > 0 ? stage.spiritualPower : undefined);

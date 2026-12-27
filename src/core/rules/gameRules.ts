@@ -243,7 +243,16 @@ export const EFFECT_PRESETS: EffectPreset[] = [
 ];
 
 /** Statuses the game lets `detonate` burst. */
-export const DETONATE_STATUSES = ['bleed', 'burn', 'poison', 'afterimage', 'charge'] as const;
+export const DETONATE_STATUSES = ['bleed', 'burn', 'poison'] as const;
+
+/** Effects that accept `kinds`, with the statuses each may name. The game drops an item that breaks this. */
+export const EFFECT_STATUSES: Record<string, readonly string[]> = {
+  detonate: DETONATE_STATUSES,
+  steal: ['empower', 'regen', 'endure', 'afterimage', 'charge', 'righteous'],
+};
+
+/** Keys of `familiar` that only work on treasures, which are artifacts without a skill. */
+export const TREASURE_FAMILIAR_KEYS = ['discount', 'heal_familiars', 'familiar_regen', 'coffin_nursing'] as const;
 
 export const SHAPE_PRESETS: Array<{ name: string; rows: string[] }> = [
   { name: '1×1', rows: ['X'] },

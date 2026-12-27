@@ -169,6 +169,24 @@ export function inspectMainJsAst(code: string, expectedModId: string, file = 'ma
         for (const arg of (node.arguments as AstNode[]) || []) mods.push(readRegisteredMod(arg, variables));
       }
       if (name === 'addContent' || name === 'addTranslation') addsContent = true;
+      if (name === 'addDock' || name === 'addPanel') {
+        const options = (node.arguments as AstNode[])[0];
+        const props = options?.type === 'ObjectExpression' ? (options.properties as AstNode[]) : null;
+        const hasMount = props?.some((p) => {
+          const key = p.key as AstNode | undefined;
+          return p.type !== 'Property' || p.computed === true || key?.name === 'mount' || key?.value === 'mount';
+        });
+        if (props && !hasMount) {
+          issues.push({
+            id: `mainjs_mount_${issues.length}`,
+            severity: 'error',
+            file,
+            code: 'UI_WITHOUT_MOUNT',
+            message: t(`${name}() thiếu mount, game sẽ báo lỗi khi chạy mod.`, `${name}() has no mount, so the game reports an error when the mod starts.`),
+            fixHint: t('Thêm mount(el, tt) để vẽ nội dung.', 'Add mount(el, tt), which draws the content.'),
+          });
+        }
+      }
       if (BOOT_ONLY_CALLS.has(name)) {
         const insideReady = ancestors.some((anc) => anc.type === 'Property' && (anc.key as AstNode)?.name === 'ready');
         if (insideReady) {

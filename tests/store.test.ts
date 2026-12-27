@@ -7,6 +7,12 @@ vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, 
 const store = () => useForgeStore.getState();
 
 describe('drafts', () => {
+  it('replaces a detonate status the game does not accept', () => {
+    const [draft] = store().items;
+    const saved = upgradeSavedData({ items: [{ ...draft, skill: { ...draft.skill, detonateStatus: 'charge' as never } }] });
+    expect(saved.items![0].skill.detonateStatus).toBe('bleed');
+  });
+
   beforeEach(() => store().resetAll());
 
   it('gives copies and new items their own id', () => {

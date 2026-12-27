@@ -25,7 +25,7 @@ export type SkillScope = '' | 'spread' | 'all' | 'self' | 'allies' | 'weakest';
 /** Known kinds are listed in EFFECT_PRESETS; imported mods may use any other kind the game knows. */
 export type SkillEffectKind = string;
 
-export type DetonateStatus = 'afterimage' | 'bleed' | 'burn' | 'charge' | 'poison';
+export type DetonateStatus = 'bleed' | 'burn' | 'poison';
 
 export type PassiveKey =
   | 'max_hp'

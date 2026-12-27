@@ -14,7 +14,7 @@ import {
   languageOf,
   usesVietnameseKeys,
 } from '../modFiles';
-import { checkItemBalance, checkSet } from './balance';
+import { checkItemBalance, checkItemRules, checkSet } from './balance';
 import { CONTENT_SCHEMA } from './schema';
 import { inspectMainJsAst } from './mainJsAst';
 
@@ -33,6 +33,9 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+
+  // The game reports the translations of an item it dropped as unknown ids.
+  const dropped = lines.map((l) => l.match(/^Bỏ mục (\S+):/)?.[1]).filter((id): id is string => id !== undefined);
 
   lines.forEach((line, idx) => {
     if (/^\[[a-z0-9_-]+\]$/i.test(line)) return;
@@ -82,12 +85,14 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
         file: 'i18n/vi/',
         code: 'LOG_ORPHAN_I18N',
         message: line,
-        fixHint: t('Xóa bản dịch của id không có trong content/.', 'Remove translations of ids that are not in content/.'),
+        fixHint: dropped.some((id) => line.includes(id))
+          ? t('Tự hết khi vật phẩm không còn bị bỏ.', 'Goes away once the game no longer drops the item.')
+          : t('Xóa bản dịch của id không có trong content/.', 'Remove translations of ids that are not in content/.'),
       });
       return;
     }
 
-    if (/lỗi|error|bỏ phần nội dung/i.test(line)) {
+    if (/lỗi|error|bỏ phần nội dung|^bỏ mục/i.test(line)) {
       issues.push({
         id: `log_${idx}`,
         severity: 'error',
@@ -242,7 +247,7 @@ export function validateModFiles(files: Record<string, string>): ValidatorIssue[
       }
       if (id.startsWith('item.')) {
         itemGrades.set(id, Number(entry.grade_level) || 1);
-        issues.push(...checkItemBalance(entry, path));
+        issues.push(...checkItemRules(entry, path), ...checkItemBalance(entry, path));
       } else {
         sets.push({ path, entry });
       }

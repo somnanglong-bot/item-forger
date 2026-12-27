@@ -1,11 +1,13 @@
 import type { FixChangeLog, ItemCategory, PassiveKey, TestedStatKey, ValidatorIssue } from '../types';
 import { t } from '../i18n';
 import {
+  EFFECT_STATUSES,
   HEIRLOOM,
   OFF_SCALE_GRADE,
   PASSIVE_SPECS,
   QUALITY_BAND,
   TESTED_STAT_SPECS,
+  TREASURE_FAMILIAR_KEYS,
   type PassiveValues,
   type SkillShape,
   DEFAULT_MOMENTUM_STACKS,
@@ -60,6 +62,46 @@ export function readSkillShape(skill: Entry): SkillShape {
       chance: e.chance === undefined ? 1 : num(e.chance),
     })),
   };
+}
+
+/** Rules that make the game drop an item or ignore part of it, at any grade. */
+export function checkItemRules(entry: Entry, file: string): ValidatorIssue[] {
+  const issues: ValidatorIssue[] = [];
+  const id = String(entry.id);
+  const skills = listOf(entry.skills);
+  const fail = (code: string, message: string, fixHint: string) =>
+    issues.push({ id: `${code}_${file}_${id}_${issues.length}`, severity: 'error', file, code, message: `${id}: ${message}`, fixHint });
+
+  for (const effect of skills.flatMap((skill) => listOf(skill.effects))) {
+    if (effect.kinds === undefined) continue;
+    const kind = String(effect.kind);
+    const allowed = EFFECT_STATUSES[kind];
+    const kinds = (Array.isArray(effect.kinds) ? effect.kinds : [effect.kinds]).map(String);
+    if (allowed && kinds.every((k) => allowed.includes(k)) && new Set(kinds).size === kinds.length) continue;
+    fail(
+      'EFFECT_KINDS',
+      allowed
+        ? t(`kinds của ${kind} là "${kinds.join(', ')}", game sẽ bỏ vật phẩm.`, `kinds of ${kind} is "${kinds.join(', ')}", so the game drops the item.`)
+        : t(`hiệu ứng ${kind} không dùng được kinds, game sẽ bỏ vật phẩm.`, `the effect ${kind} cannot have kinds, so the game drops the item.`),
+      allowed
+        ? t(`Chỉ dùng ${allowed.join(', ')}, không lặp.`, `Use only ${allowed.join(', ')}, each once.`)
+        : t('Chỉ detonate và steal có kinds.', 'Only detonate and steal have kinds.'),
+    );
+  }
+
+  const isTreasure = entry.type === 'artifact' && skills.length === 0;
+  const unusable = isTreasure || !isGearType(entry) ? [] : TREASURE_FAMILIAR_KEYS.filter((key) => listOf(entry.familiar).some((f) => key in f));
+  if (unusable.length > 0) {
+    fail(
+      'FAMILIAR_TREASURE_ONLY',
+      t(
+        `familiar.${unusable.join(', ')} chỉ có tác dụng trên bảo vật (artifact không có chiêu).`,
+        `familiar.${unusable.join(', ')} only works on treasures (artifacts without a skill).`,
+      ),
+      t('Bỏ khóa này hoặc bỏ chiêu.', 'Remove the key or the skill.'),
+    );
+  }
+  return issues;
 }
 
 function isGearType(entry: Entry): boolean {

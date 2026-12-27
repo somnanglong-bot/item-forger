@@ -46,7 +46,11 @@ npm run dev
 | `npm run build:singlefile` | Bundle entire app into a single portable `dist/index.html` |
 | `npm run fix-mod -- ./broken.zip ./fixed.zip` | Check and repair a mod from the terminal; add `--balance` to also correct numbers |
 
-## Deploying to Cloudflare Pages
+## Deploying to Cloudflare
+
+**Workers:** `wrangler.jsonc` publishes `dist/` as static files. Use `npm run build` as the build command.
+
+**Pages:**
 
 - **Build command:** `npm run build`
 - **Build output directory:** `dist`

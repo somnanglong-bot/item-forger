@@ -48,7 +48,7 @@ npm run dev
 
 ## Deploying to Cloudflare
 
-**Workers:** `wrangler.jsonc` publishes `dist/` as static files. It also runs the build, so the Cloudflare project needs no build command.
+**Workers:** `wrangler.jsonc` publishes `dist/` as static files. Use `npm run build` as the build command.
 
 **Pages:**
 

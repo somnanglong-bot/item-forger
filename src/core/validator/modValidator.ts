@@ -1,11 +1,29 @@
-import Ajv from 'ajv';
+import Ajv, { type ErrorObject } from 'ajv';
 import yaml from 'js-yaml';
 import type { ValidatorIssue } from '../types';
+import { t } from '../i18n';
+import {
+  type Entry,
+  WRAPPER_KEYS,
+  csvIds,
+  hasModPrefix,
+  isContentPath,
+  isObject,
+  isPatchMap,
+  isTranslationPath,
+  languageOf,
+  usesVietnameseKeys,
+} from '../modFiles';
+import { checkItemBalance, checkSet } from './balance';
 import { CONTENT_SCHEMA } from './schema';
 import { inspectMainJsAst } from './mainJsAst';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
-const validateContentEntry = ajv.compile(CONTENT_SCHEMA);
+const compiledSchema = ajv.compile(CONTENT_SCHEMA);
+
+function schemaErrors(entry: unknown): ErrorObject[] {
+  return compiledSchema(entry) ? [] : (compiledSchema.errors ?? []);
+}
 
 export function parseValidatorLog(logText: string): ValidatorIssue[] {
   const issues: ValidatorIssue[] = [];
@@ -26,7 +44,7 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
         file: 'main.js',
         code: 'LOG_NO_TUTIENMODS',
         message: line,
-        fixHint: 'Bọc main.js bằng (window.tuTienMods = window.tuTienMods || []).push({ id, boot, ready }).',
+        fixHint: t('main.js phải gọi (window.tuTienMods = window.tuTienMods || []).push({ id, boot, ready }).', 'main.js must call (window.tuTienMods = window.tuTienMods || []).push({ id, boot, ready }).'),
       });
       return;
     }
@@ -39,7 +57,7 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
         file: `content/${missingIdMatch[1]}`,
         code: 'LOG_MISSING_ID',
         message: line,
-        fixHint: 'Bỏ lớp bọc items:/sets: và đảm bảo mọi mục là mảng YAML cấp cao nhất có trường id.',
+        fixHint: t('Bỏ lớp bọc items:/sets: và cho mỗi mục một id.', 'Remove the items:/sets: wrapper and give every entry an id.'),
       });
       return;
     }
@@ -52,7 +70,7 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
         file: `i18n/vi/${dupI18nMatch[1]}`,
         code: 'LOG_DUP_I18N',
         message: line,
-        fixHint: 'Làm phẳng bản dịch i18n theo từng id duy nhất, xóa wrapper "items:" và khóa trùng.',
+        fixHint: t('Mỗi id chỉ dịch một lần, không bọc trong "items:".', 'Translate each id once, without an "items:" wrapper.'),
       });
       return;
     }
@@ -64,7 +82,7 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
         file: 'i18n/vi/',
         code: 'LOG_ORPHAN_I18N',
         message: line,
-        fixHint: 'Xóa các khóa i18n mồ côi hoặc không tồn tại trong content/*.yaml.',
+        fixHint: t('Xóa bản dịch của id không có trong content/.', 'Remove translations of ids that are not in content/.'),
       });
       return;
     }
@@ -91,273 +109,179 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
   return issues;
 }
 
+/** Checks the files of a mod the way the game would read them. */
 export function validateModFiles(files: Record<string, string>): ValidatorIssue[] {
   const issues: ValidatorIssue[] = [];
-  let modId = '';
-  let hasScript = false;
-  let scriptPath = 'main.js';
+  const add = (
+    severity: ValidatorIssue['severity'],
+    file: string,
+    code: string,
+    message: string,
+    fixHint?: string,
+  ) => issues.push({ id: `${code}_${file}_${issues.length}`, severity, file, code, message, fixHint });
 
-  // 1. Validate mod.yaml
-  const modYamlRaw = files['mod.yaml'];
-  if (!modYamlRaw) {
-    issues.push({
-      id: 'missing_mod_yaml',
-      severity: 'error',
-      file: 'mod.yaml',
-      code: 'MISSING_MOD_YAML',
-      message: 'Thiếu file mod.yaml ở thư mục gốc.',
-      fixHint: 'Tạo mod.yaml với id, name, version, api_version: 1, content_keys: en.',
-    });
+  // 1. mod.yaml
+  let meta: Entry = {};
+  let modId = '';
+  if (files['mod.yaml'] === undefined) {
+    add('error', 'mod.yaml', 'MISSING_MOD_YAML', t('Thiếu file mod.yaml ở thư mục gốc.', 'mod.yaml is missing from the top folder.'));
   } else {
     try {
-      const modMeta = yaml.load(modYamlRaw) as Record<string, unknown> | null;
-      if (!modMeta || typeof modMeta !== 'object') {
-        issues.push({
-          id: 'invalid_mod_yaml',
-          severity: 'error',
-          file: 'mod.yaml',
-          code: 'INVALID_MOD_YAML',
-          message: 'mod.yaml không phải đối tượng YAML hợp lệ.',
-        });
+      const parsed = yaml.load(files['mod.yaml']);
+      if (!isObject(parsed)) {
+        add('error', 'mod.yaml', 'INVALID_MOD_YAML', t('mod.yaml không phải map YAML hợp lệ.', 'mod.yaml is not a valid YAML map.'));
       } else {
-        modId = String(modMeta.id || '').trim();
-        if (!modId || !/^[a-z0-9_]+$/.test(modId)) {
-          issues.push({
-            id: 'bad_mod_id',
-            severity: 'error',
-            file: 'mod.yaml',
-            code: 'INVALID_MOD_ID',
-            message: `mod.yaml id "${modId}" không hợp lệ (chỉ dùng a-z, 0-9, _).`,
-          });
-        }
-        if (modMeta.content_keys !== 'en') {
-          issues.push({
-            id: 'missing_content_keys_en',
-            severity: 'warning',
-            file: 'mod.yaml',
-            code: 'MISSING_CONTENT_KEYS',
-            message: 'mod.yaml nên có content_keys: en để dùng khóa tiếng Anh chuẩn.',
-          });
-        }
-        if (modMeta.script) {
-          hasScript = true;
-          scriptPath = String(modMeta.script);
+        meta = parsed;
+        modId = String(parsed.id ?? '').trim();
+        if (!/^[a-z0-9_]+$/.test(modId)) {
+          add(
+            'error',
+            'mod.yaml',
+            'INVALID_MOD_ID',
+            t(`Id mod "${modId}" không hợp lệ (chỉ dùng a-z, 0-9, _).`, `Mod id "${modId}" is not valid (use only a-z, 0-9, _).`),
+          );
         }
       }
     } catch (err) {
-      issues.push({
-        id: 'parse_mod_yaml',
-        severity: 'error',
-        file: 'mod.yaml',
-        code: 'YAML_PARSE_ERROR',
-        message: `Lỗi cú pháp mod.yaml: ${(err as Error).message}`,
-      });
+      add('error', 'mod.yaml', 'YAML_PARSE_ERROR', t(`mod.yaml sai cú pháp: ${(err as Error).message}`, `mod.yaml has a syntax error: ${(err as Error).message}`));
     }
   }
 
-  // 2. Validate main.js with Acorn AST
-  if (hasScript || files['main.js'] !== undefined) {
-    const jsCode = files[scriptPath] ?? files['main.js'] ?? '';
-    const inspection = inspectMainJsAst(jsCode, modId || 'vi_du');
-    issues.push(...inspection.issues);
+  const vietnameseKeys = usesVietnameseKeys(meta, files);
+  const hasContent = Object.keys(files).some(isContentPath);
+  if (modId && hasContent && !vietnameseKeys && meta.content_keys !== 'en') {
+    add(
+      'warning',
+      'mod.yaml',
+      'MISSING_CONTENT_KEYS',
+      t('mod.yaml cần content_keys: en vì nội dung dùng khóa tiếng Anh.', 'mod.yaml needs content_keys: en, because the content uses English keys.'),
+    );
   }
 
-  // 3. Validate content/**/*.yaml
-  const knownContentIds = new Set<string>();
+  // 2. Script (optional: a mod may be YAML only)
+  const script = typeof meta.script === 'string' ? meta.script : 'main.js';
+  let scriptAddsContent = false;
+  if (files[script] !== undefined) {
+    const inspection = inspectMainJsAst(files[script], modId, script);
+    scriptAddsContent = inspection.addsContent;
+    issues.push(...inspection.issues);
+  } else if (meta.script !== undefined) {
+    add('error', script, 'SCRIPT_MISSING', t(`mod.yaml khai báo script "${script}" nhưng gói không có file này.`, `mod.yaml names the script "${script}", but the pack does not contain it.`));
+  }
+
+  // 3. Content entries
+  const overrides = new Set(Array.isArray(meta.overrides) ? meta.overrides.map(String) : []);
+  const knownIds = new Set<string>(csvIds(files));
   const itemGrades = new Map<string, number>();
+  const sets: Array<{ path: string; entry: Entry }> = [];
 
   for (const [path, raw] of Object.entries(files)) {
-    if (!/^content\/.+\.ya?ml$/i.test(path)) continue;
-
+    if (!isContentPath(path)) continue;
     let parsed: unknown;
     try {
       parsed = yaml.load(raw);
     } catch (err) {
-      issues.push({
-        id: `yaml_err_${path}`,
-        severity: 'error',
-        file: path,
-        code: 'YAML_PARSE_ERROR',
-        message: `Lỗi cú pháp YAML (${path}): ${(err as Error).message}`,
-      });
+      add('error', path, 'YAML_PARSE_ERROR', t(`Sai cú pháp YAML: ${(err as Error).message}`, `YAML syntax error: ${(err as Error).message}`));
+      continue;
+    }
+    if (parsed === null || typeof parsed !== 'object') {
+      add('error', path, 'EMPTY_CONTENT_FILE', t('File rỗng hoặc sai cấu trúc.', 'The file is empty or has the wrong structure.'));
+      continue;
+    }
+    if (isPatchMap(parsed)) continue;
+    if (isObject(parsed) && !('id' in parsed) && WRAPPER_KEYS.some((k) => k in parsed)) {
+      add(
+        'error',
+        path,
+        'WRAPPED_CONTENT_ARRAY',
+        t('Có lớp bọc items:/sets:/data:, game sẽ báo "có mục thiếu id".', 'The entries are wrapped in items:/sets:/data:, which the game reports as an entry without id.'),
+        t('Viết thẳng danh sách "- id: …".', 'Write the list of "- id: …" entries directly.'),
+      );
       continue;
     }
 
-    if (!parsed || typeof parsed !== 'object') {
-      issues.push({
-        id: `empty_${path}`,
-        severity: 'error',
-        file: path,
-        code: 'EMPTY_CONTENT_FILE',
-        message: `File ${path} rỗng hoặc sai cấu trúc.`,
-      });
-      continue;
-    }
-
-    // Catch wrapper keys like `items:` or `sets:` that cause game's "có mục thiếu id"
-    if (!Array.isArray(parsed)) {
-      const obj = parsed as Record<string, unknown>;
-      if ('items' in obj || 'sets' in obj || 'entries' in obj || 'data' in obj) {
-        issues.push({
-          id: `wrapper_${path}`,
-          severity: 'error',
-          file: path,
-          code: 'WRAPPED_CONTENT_ARRAY',
-          message: `Lỗi nội dung (${path}): có lớp bọc items:/sets:/data: khiến trình kiểm tra báo thiếu id.`,
-          fixHint: 'Xuất trực tiếp mảng YAML cấp cao nhất (- id: item.<mod>_<slug>).',
-        });
-        continue;
-      }
-    }
-
-    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const list: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
     list.forEach((entry, idx) => {
-      if (!entry || typeof entry !== 'object') {
-        issues.push({
-          id: `bad_entry_${path}_${idx}`,
-          severity: 'error',
-          file: path,
-          code: 'INVALID_ENTRY',
-          message: `Lỗi nội dung (${path}): mục #${idx + 1} không phải object.`,
-        });
+      if (!isObject(entry)) {
+        add('error', path, 'INVALID_ENTRY', t(`Mục #${idx + 1} không phải map.`, `Entry #${idx + 1} is not a map.`));
         return;
       }
-      const rec = entry as Record<string, unknown>;
-      const entryId = typeof rec.id === 'string' ? rec.id.trim() : '';
-      if (!entryId) {
-        issues.push({
-          id: `missing_id_${path}_${idx}`,
-          severity: 'error',
-          file: path,
-          code: 'MISSING_ENTRY_ID',
-          message: `Lỗi nội dung (${path}): có mục thiếu id.`,
-          fixHint: 'Tự sinh id dạng item.<mod_id>_<slug> khớp tên file.',
-        });
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!id) {
+        add('error', path, 'MISSING_ENTRY_ID', t(`Mục #${idx + 1} thiếu id.`, `Entry #${idx + 1} has no id.`));
         return;
       }
+      if (knownIds.has(id)) add('error', path, 'DUPLICATE_ENTRY_ID', t(`Id "${id}" bị trùng.`, `The id "${id}" is used twice.`));
+      knownIds.add(id);
 
-      if (knownContentIds.has(entryId)) {
-        issues.push({
-          id: `dup_id_${path}_${entryId}`,
-          severity: 'error',
-          file: path,
-          code: 'DUPLICATE_ENTRY_ID',
-          message: `Trùng lặp id "${entryId}" trong ${path}.`,
-        });
+      if (modId && !hasModPrefix(id, modId) && !overrides.has(id)) {
+        const kind = id.split('.')[0];
+        add(
+          'error',
+          path,
+          'ID_WITHOUT_MOD_PREFIX',
+          t(
+            `Id "${id}" phải có dạng ${kind}.${modId}_<tên>, nếu không game bỏ toàn bộ nội dung của mod.`,
+            `The id "${id}" must look like ${kind}.${modId}_<name>, otherwise the game drops all content of the mod.`,
+          ),
+          t('Muốn thay vật gốc của game thì khai báo id trong overrides của mod.yaml.', 'To replace an entry of the base game, list its id under overrides in mod.yaml.'),
+        );
       }
-      knownContentIds.add(entryId);
+      // The rules below know only items and sets with English keys.
+      if (vietnameseKeys || !/^(item|bo)\./.test(id)) return;
 
-      if (entryId.startsWith('item.')) {
-        itemGrades.set(entryId, Number(rec.grade_level) || 1);
+      const gear = entry.type === 'artifact' || entry.type === 'technique' || id.startsWith('bo.');
+      const reported = new Set<string>();
+      for (const err of schemaErrors(entry)) {
+        // Alternatives of anyOf fail as a group; only the concrete reason helps.
+        if (err.keyword === 'anyOf' || err.message === 'must be array') continue;
+        if (!gear && err.instancePath.startsWith('/skills')) continue;
+        if (reported.has(err.instancePath) || reported.size >= 3) continue;
+        reported.add(err.instancePath);
+        add('error', path, 'SCHEMA_VALIDATION', `${id} (${err.instancePath || '/'}): ${err.message}`);
       }
-
-      // AJV JSON Schema validation
-      const ok = validateContentEntry(rec);
-      if (!ok && validateContentEntry.errors) {
-        for (const err of validateContentEntry.errors.slice(0, 3)) {
-          issues.push({
-            id: `ajv_${path}_${entryId}_${err.instancePath}`,
-            severity: 'error',
-            file: path,
-            code: 'SCHEMA_VALIDATION',
-            message: `${entryId} (${err.instancePath || 'root'}): ${err.message}`,
-          });
-        }
+      if (id.startsWith('item.')) {
+        itemGrades.set(id, Number(entry.grade_level) || 1);
+        issues.push(...checkItemBalance(entry, path));
+      } else {
+        sets.push({ path, entry });
       }
     });
   }
+  for (const { path, entry } of sets) issues.push(...checkSet(entry, path, itemGrades));
 
-  // 4. Cross-check sets (Grade 8 exclusion)
+  // 4. Translations. Each language is its own list; ids of the base game are allowed.
+  const seenByLanguage = new Map<string, Map<string, string>>();
   for (const [path, raw] of Object.entries(files)) {
-    if (!/^content\/sets\/.+\.ya?ml$/i.test(path)) continue;
-    try {
-      const parsed = yaml.load(raw);
-      const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
-      for (const entry of list) {
-        if (!entry || typeof entry !== 'object') continue;
-        const rec = entry as Record<string, unknown>;
-        const setItems = Array.isArray(rec.set_items) ? rec.set_items : [];
-        for (const memberId of setItems) {
-          const g = itemGrades.get(String(memberId));
-          if (g && g >= 8) {
-            issues.push({
-              id: `set_grade8_${memberId}`,
-              severity: 'error',
-              file: path,
-              code: 'GRADE_8_IN_SET',
-              message: `Vật phẩm bậc 8 (${String(memberId)}) không được phép tham gia bộ (set).`,
-            });
-          }
-        }
-      }
-    } catch {
-      // Already caught above
-    }
-  }
-
-  // 5. Validate i18n/**/*.yaml (no wrappers, no duplicate ids across files, no orphan ids)
-  const seenI18nIds = new Map<string, string>();
-  for (const [path, raw] of Object.entries(files)) {
-    if (!/^i18n\/[^/]+\/(?!_ui\.ya?ml).+\.ya?ml$/i.test(path)) continue;
+    if (!isTranslationPath(path)) continue;
     let parsed: unknown;
     try {
       parsed = yaml.load(raw);
     } catch (err) {
-      issues.push({
-        id: `i18n_parse_${path}`,
-        severity: 'warning',
-        file: path,
-        code: 'I18N_YAML_ERROR',
-        message: `Lỗi cú pháp i18n (${path}): ${(err as Error).message}`,
-      });
+      add('warning', path, 'I18N_YAML_ERROR', t(`Sai cú pháp YAML: ${(err as Error).message}`, `YAML syntax error: ${(err as Error).message}`));
       continue;
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      issues.push({
-        id: `i18n_shape_${path}`,
-        severity: 'warning',
-        file: path,
-        code: 'I18N_INVALID_ROOT',
-        message: `File dịch ${path} phải là map phẳng khóa theo id (không phải mảng).`,
-      });
+    if (parsed === null || parsed === undefined) continue;
+    if (!isObject(parsed)) {
+      add('warning', path, 'I18N_INVALID_ROOT', t('File dịch phải là map theo id.', 'A translation file must be a map keyed by id.'));
       continue;
     }
-
-    for (const key of Object.keys(parsed as Record<string, unknown>)) {
-      if (key === 'items' || key === 'sets' || key === 'entries') {
-        issues.push({
-          id: `i18n_wrap_${path}_${key}`,
-          severity: 'warning',
-          file: path,
-          code: 'I18N_WRAPPER_KEY',
-          message: `Cảnh báo nội dung: bản dịch lệch bản gốc (${path}): id "${key}" không có trong nội dung gốc (lỗi bọc ${key}:).`,
-        });
+    const lang = languageOf(path);
+    const seen = seenByLanguage.get(lang) ?? new Map<string, string>();
+    seenByLanguage.set(lang, seen);
+    for (const id of Object.keys(parsed)) {
+      if (WRAPPER_KEYS.includes(id)) {
+        add('warning', path, 'I18N_WRAPPER_KEY', t(`Bản dịch bị bọc trong "${id}:", game không tìm thấy id này.`, `The translation is wrapped in "${id}:", which the game does not find as an id.`));
         continue;
       }
-
-      if (seenI18nIds.has(key)) {
-        issues.push({
-          id: `i18n_dup_${path}_${key}`,
-          severity: 'warning',
-          file: path,
-          code: 'I18N_DUPLICATE_ID',
-          message: `Cảnh báo nội dung (${path}): id "${key}" dịch hai lần (đã xuất hiện ở ${seenI18nIds.get(key)}).`,
-        });
-      } else {
-        seenI18nIds.set(key, path);
+      if (seen.has(id)) {
+        add('warning', path, 'I18N_DUPLICATE_ID', t(`Id "${id}" dịch hai lần (đã có ở ${seen.get(id)}).`, `The id "${id}" is translated twice (also in ${seen.get(id)}).`));
       }
-
-      if (knownContentIds.size > 0 && !knownContentIds.has(key)) {
-        issues.push({
-          id: `i18n_orphan_${path}_${key}`,
-          severity: 'warning',
-          file: path,
-          code: 'I18N_ORPHAN_ID',
-          message: `Cảnh báo nội dung (${path}): id "${key}" không có trong nội dung gốc.`,
-        });
+      seen.set(id, path);
+      if (!knownIds.has(id) && !scriptAddsContent && modId && hasModPrefix(id, modId)) {
+        add('warning', path, 'I18N_ORPHAN_ID', t(`Id "${id}" không có trong nội dung.`, `The id "${id}" is not in the content.`));
       }
     }
   }
-
   return issues;
 }

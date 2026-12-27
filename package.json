@@ -1,6 +1,6 @@
 {
   "name": "item-forge",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Standalone React + TypeScript Mod Builder, Set Builder & Auto-Fixer for Vạn Kiếp Tu Tiên",
@@ -8,7 +8,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "build:singlefile": "SINGLEFILE=1 tsc --noEmit && SINGLEFILE=1 vite build",
+    "build:singlefile": "tsc --noEmit && vite build --mode singlefile",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

@@ -4,13 +4,11 @@ import tailwindcss from '@tailwindcss/vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import { fileURLToPath, URL } from 'node:url';
 
-const isSingleFile = process.env.SINGLEFILE === '1';
-
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     tailwindcss(),
-    ...(isSingleFile ? [viteSingleFile()] : []),
+    ...(mode === 'singlefile' ? [viteSingleFile()] : []),
   ],
   resolve: {
     alias: {
@@ -21,4 +19,4 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts'],
   },
-});
+}));

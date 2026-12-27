@@ -1,7 +1,7 @@
 // Mirrors public/schemas/content.schema.en.json (Vạn Kiếp Tu Tiên content_keys: en)
 export const CONTENT_SCHEMA = {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Vạn Kiếp Tu Tiên Mod Content Schema (content_keys: en)",
+  "title": "Vạn Kiếp Tu Tiên item and set schema (content_keys: en)",
   "anyOf": [
     {
       "type": "array",
@@ -22,7 +22,7 @@ export const CONTENT_SCHEMA = {
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^[a-z_]+\\.[a-z0-9_]+$"
+          "pattern": "^[a-z_]+(\\.[a-z0-9_]+)+$"
         },
         "name": {
           "type": "string"
@@ -118,15 +118,10 @@ export const CONTENT_SCHEMA = {
               "type": "string"
             },
             {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string"
-                },
-                "discount": {
-                  "type": "boolean"
-                }
-              }
+              "type": "object"
+            },
+            {
+              "type": "array"
             }
           ]
         },
@@ -216,8 +211,7 @@ export const CONTENT_SCHEMA = {
       "required": [
         "name",
         "skill_type",
-        "skill_power",
-        "fee"
+        "skill_power"
       ],
       "properties": {
         "name": {
@@ -225,12 +219,28 @@ export const CONTENT_SCHEMA = {
           "minLength": 1
         },
         "skill_type": {
-          "type": "string",
-          "enum": [
-            "attack",
-            "defense",
-            "healing",
-            "crowd_control"
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "attack",
+                "defense",
+                "healing",
+                "crowd_control"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "attack",
+                  "defense",
+                  "healing",
+                  "crowd_control"
+                ]
+              }
+            }
           ]
         },
         "skill_power": {

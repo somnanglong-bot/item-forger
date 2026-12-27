@@ -1,33 +1,41 @@
 import { Download, Hammer, Layers, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useForgeStore } from '@/store/useForgeStore';
 import { sanitizeSlug } from '@/core/rules/gameRules';
-import { exportBundleToZipBlob, generateModBundle } from '@/core/generators/modGenerator';
-import { Tooltip } from '../ui/Tooltip';
+import { generateModBundle } from '@/core/generators/modGenerator';
+import { type Text, pick, t } from '@/core/i18n';
+import { downloadZip } from '@/core/download';
+import { Field } from '../ui/Field';
+import { NumberInput } from '../ui/NumberInput';
 import type { WorkspaceTab } from '@/core/types';
 
-const TABS: Array<{ id: WorkspaceTab; label: string; icon: typeof Hammer }> = [
-  { id: 'forge', label: '1. Luyện Vật Phẩm (Forge)', icon: Hammer },
-  { id: 'set', label: '2. Ghép Bộ (Build a Set)', icon: Layers },
-  { id: 'checker', label: '3. Kiểm Tra & Tự Sửa Mod', icon: ShieldCheck },
+const TABS: Array<{ id: WorkspaceTab; label: Text; icon: typeof Hammer }> = [
+  { id: 'forge', label: { vi: '1. Luyện vật phẩm', en: '1. Forge items' }, icon: Hammer },
+  { id: 'set', label: { vi: '2. Ghép bộ', en: '2. Build a set' }, icon: Layers },
+  { id: 'checker', label: { vi: '3. Kiểm tra mod có sẵn', en: '3. Check an existing mod' }, icon: ShieldCheck },
 ];
 
 export function ModMetaBar() {
-  const { activeTab, setActiveTab, meta, updateMeta, items, setDraft, importedItems, resetAll } =
-    useForgeStore();
+  const {
+    lang,
+    setLang,
+    activeTab,
+    setActiveTab,
+    meta,
+    updateMeta,
+    items,
+    setDraft,
+    importedItems,
+    carried,
+    resetAll,
+  } = useForgeStore();
 
   const handleQuickExport = async () => {
-    const bundle = generateModBundle(meta, items, setDraft, importedItems);
-    const blob = await exportBundleToZipBlob(bundle.files, bundle.binaryAssets);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${sanitizeSlug(meta.id, 'vi_du')}.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const bundle = generateModBundle(meta, items, setDraft, importedItems, carried);
+    await downloadZip(`${sanitizeSlug(meta.id, 'vi_du')}.zip`, bundle.files, bundle.binaryAssets);
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border-warm bg-paper/95 backdrop-blur">
+    <header className="top-0 z-30 sm:sticky border-b border-border-warm bg-paper/95 backdrop-blur">
       <div className="mx-auto max-w-7xl px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -39,27 +47,41 @@ export function ModMetaBar() {
                 Item Forge <span className="text-sm font-normal text-ink-muted">— Vạn Kiếp Tu Tiên</span>
               </h1>
               <p className="text-xs text-ink-muted">
-                YAML-First Studio · AJV Schema + Acorn AST · Tự lưu IndexedDB
+                {t('Bản nháp tự lưu trong trình duyệt này', 'Drafts are saved in this browser')}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <div className="flex rounded-lg border border-border-warm bg-paper-card p-0.5 text-xs font-semibold" role="group" aria-label={t('Ngôn ngữ', 'Language')}>
+              {(['en', 'vi'] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={lang === code}
+                  onClick={() => setLang(code)}
+                  className={`rounded-md px-2 py-1.5 ${lang === code ? 'bg-ink text-paper' : 'text-ink-muted hover:text-ink'}`}
+                >
+                  {code === 'en' ? 'English' : 'Tiếng Việt'}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={handleQuickExport}
               className="inline-flex items-center gap-1.5 rounded-lg bg-vermilion px-3.5 py-2 text-xs font-semibold text-paper shadow-xs transition hover:bg-vermilion-dark"
             >
               <Download className="h-3.5 w-3.5" />
-              Xuất Mod (.zip)
+              {t('Xuất mod (.zip)', 'Export mod (.zip)')}
             </button>
             <button
               type="button"
               onClick={() => {
-                if (window.confirm('Khôi phục toàn bộ bản nháp về mặc định?')) resetAll();
+                if (window.confirm(t('Xóa toàn bộ bản nháp và bắt đầu lại?', 'Delete all drafts and start over?'))) resetAll();
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-border-warm bg-paper-card px-2.5 py-2 text-xs font-medium text-ink-muted hover:border-vermilion hover:text-vermilion"
-              title="Reset toàn bộ bản nháp"
+              title={t('Xóa toàn bộ bản nháp', 'Delete all drafts')}
+              aria-label={t('Xóa toàn bộ bản nháp', 'Delete all drafts')}
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -67,65 +89,58 @@ export function ModMetaBar() {
         </div>
 
         {/* Shared Mod Metadata Bar */}
-        <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-lg border border-border-warm bg-paper-card p-2.5 sm:grid-cols-5">
-          <div>
-            <label className="field-label">
-              Mod id
-              <Tooltip text="ID duy nhất của mod (chữ thường, số, gạch dưới). Trở thành tiền tố của mọi item.<mod_id>_<slug>." />
-            </label>
+        <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-lg border border-border-warm bg-paper-card p-2.5 sm:grid-cols-6">
+          <Field
+            label="Mod id"
+            tip={t(
+              'Id duy nhất của mod, nằm trong id của mọi vật phẩm. Chữ thường, số và dấu _.',
+              'Your mod’s unique id. It becomes part of every item id. Lowercase letters, digits and _.',
+            )}
+          >
             <input
               className="field-input font-mono text-xs"
               value={meta.id}
               onChange={(e) => updateMeta({ id: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })}
               placeholder="vi_du"
             />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="field-label">
-              Mod name
-              <Tooltip text="Tên hiển thị trên màn hình Mods trong game." />
-            </label>
+          </Field>
+          <Field
+            className="sm:col-span-2"
+            label={t('Tên mod', 'Mod name')}
+            tip={t('Tên hiển thị trên màn hình Mods trong game.', 'The name shown on the game’s Mods screen.')}
+          >
             <input
               className="field-input text-xs"
               value={meta.name}
               onChange={(e) => updateMeta({ name: e.target.value })}
               placeholder="My Item Mod"
             />
-          </div>
-          <div>
-            <label className="field-label">
-              Version / Author
-              <Tooltip text="Phiên bản và tác giả lưu trong mod.yaml." />
-            </label>
-            <div className="flex gap-1.5">
-              <input
-                className="field-input w-20 font-mono text-xs"
-                value={meta.version}
-                onChange={(e) => updateMeta({ version: e.target.value })}
-                placeholder="1.0.0"
-              />
-              <input
-                className="field-input text-xs"
-                value={meta.author}
-                onChange={(e) => updateMeta({ author: e.target.value })}
-                placeholder="me"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="field-label">
-              Years / Upgrade
-              <Tooltip text="Số năm trong game cần chờ giữa các lần nâng bậc (áp dụng chung cho toàn mod)." />
-            </label>
+          </Field>
+          <Field label={t('Phiên bản', 'Version')}>
             <input
-              type="number"
-              min={1}
-              max={100}
               className="field-input font-mono text-xs"
-              value={meta.upgradeYears}
-              onChange={(e) => updateMeta({ upgradeYears: Math.max(1, Number(e.target.value) || 5) })}
+              value={meta.version}
+              onChange={(e) => updateMeta({ version: e.target.value })}
+              placeholder="1.0.0"
             />
-          </div>
+          </Field>
+          <Field label={t('Tác giả', 'Author')} tip={t('Tên của bạn, lưu trong mod.yaml.', 'Your name, saved in mod.yaml.')}>
+            <input
+              className="field-input text-xs"
+              value={meta.author}
+              onChange={(e) => updateMeta({ author: e.target.value })}
+              placeholder="me"
+            />
+          </Field>
+          <Field
+            label={t('Số năm giữa hai lần nâng', 'Years between upgrades')}
+            tip={t(
+              'Số năm trong game phải chờ giữa hai lần nâng bậc. Áp dụng cho mọi vật phẩm của mod.',
+              'Game years to wait between upgrades. Applies to all items in this mod.',
+            )}
+          >
+            <NumberInput value={meta.upgradeYears} min={0} max={1000} onChange={(upgradeYears) => updateMeta({ upgradeYears })} />
+          </Field>
         </div>
 
         {/* Navigation Tabs */}
@@ -145,7 +160,7 @@ export function ModMetaBar() {
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
-                {tab.label}
+                {pick(tab.label)}
               </button>
             );
           })}

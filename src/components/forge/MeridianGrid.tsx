@@ -1,3 +1,4 @@
+import { t } from '@/core/i18n';
 import { SHAPE_PRESETS } from '@/core/rules/gameRules';
 
 interface MeridianGridProps {
@@ -71,20 +72,22 @@ export function MeridianGrid({ shape, onChange }: MeridianGridProps) {
             {preset.name}
           </button>
         ))}
-        <span className="ml-auto font-mono text-[11px] text-ink-muted">{cellCount} ô kinh mạch</span>
+        <span className="ml-auto font-mono text-[11px] text-ink-muted">{cellCount} {t('ô kinh mạch', 'cells')}</span>
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <div
           className="grid w-fit grid-cols-5 gap-1 rounded-lg border border-border-warm bg-paper p-2"
           role="grid"
-          aria-label="Lưới kinh mạch 5x5"
+          aria-label={t('Lưới kinh mạch 5x5', '5x5 meridian grid')}
         >
           {grid.map((row, r) =>
             row.map((active, c) => (
               <button
                 key={`${r}-${c}`}
                 type="button"
+                aria-label={t(`Hàng ${r + 1}, cột ${c + 1}`, `Row ${r + 1}, column ${c + 1}`)}
+                aria-pressed={active}
                 onClick={() => toggleCell(r, c)}
                 className={`h-7 w-7 rounded border font-mono text-xs font-bold transition ${
                   active
@@ -102,6 +105,7 @@ export function MeridianGrid({ shape, onChange }: MeridianGridProps) {
           <textarea
             rows={4}
             className="field-input font-mono text-xs tracking-widest"
+            aria-label={t('Shape (các hàng X)', 'Shape (X rows)')}
             value={shape.join('\n')}
             onChange={(e) => {
               const lines = e.target.value
@@ -114,8 +118,10 @@ export function MeridianGrid({ shape, onChange }: MeridianGridProps) {
             placeholder={'X\nX'}
           />
           <p className="mt-1 text-[11px] text-ink-muted">
-            Mỗi ký tự <code className="font-mono font-semibold">X</code> là một ô chiếm trên lưới kinh mạch; dấu{' '}
-            <code className="font-mono font-semibold">.</code> là ô trống.
+            {t(
+              'Mỗi X là một ô chiếm trên lưới kinh mạch, dấu . là ô trống. Mỗi dòng là một hàng.',
+              'Each X is a cell on the meridian grid, each . is empty. Each line is a row.',
+            )}
           </p>
         </div>
       </div>

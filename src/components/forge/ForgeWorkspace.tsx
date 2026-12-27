@@ -12,42 +12,67 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useForgeStore } from '@/store/useForgeStore';
+import { pick, t } from '@/core/i18n';
+import { downloadZip } from '@/core/download';
 import {
+  DETONATE_STATUSES,
   EFFECT_PRESETS,
   ELEMENTS,
   FAMILIAR_KINDS,
+  OFF_SCALE_GRADE,
   PASSIVE_SPECS,
+  QUALITY_BAND,
   REALM_LABELS,
   TESTED_STAT_SPECS,
   WEAPON_KINDS,
+  assignSlugs,
   computePassiveBudget,
   computeUpgradeStages,
+  draftSkillShape,
+  feeRange,
   getGradeInfo,
+  hasSkill,
+  roleOfDraft,
+  roundNum,
   sanitizeSlug,
+  skillPowerRange,
+  soloPassiveLimit,
+  standardSpiritualPower,
 } from '@/core/rules/gameRules';
-import { exportBundleToZipBlob, generateModBundle } from '@/core/generators/modGenerator';
+import { generateModBundle, parseMoreKeys } from '@/core/generators/modGenerator';
 import { validateModFiles } from '@/core/validator/modValidator';
 import { processUploadedIcon } from '@/core/media/webpOptimizer';
 import type {
+  BattleSkillDraft,
   DetonateStatus,
   ElementKind,
   FamiliarKind,
   ItemCategory,
-  SkillEffectKind,
+  ItemDraft,
   SkillScope,
   SkillType,
   WeaponKind,
 } from '@/core/types';
+import { Field } from '../ui/Field';
+import { IssueList } from '../ui/IssueList';
+import { NumberInput } from '../ui/NumberInput';
 import { Tooltip } from '../ui/Tooltip';
 import { MeridianGrid } from './MeridianGrid';
 
+const gradeName = (grade: number) => t(getGradeInfo(grade).viName, getGradeInfo(grade).enName);
+
+const outside = (value: number, range: { min: number; max: number }) =>
+  value > range.max + 0.005 || value < range.min - 0.005;
+
 export function ForgeWorkspace() {
   const {
+    lang,
     meta,
     items,
     selectedUid,
     setDraft,
     importedItems,
+    carried,
     selectItem,
     addItem,
     duplicateItem,
@@ -57,106 +82,148 @@ export function ForgeWorkspace() {
   } = useForgeStore();
 
   const item = items.find((x) => x.uid === selectedUid) || items[0];
-  const [previewPath, setPreviewPath] = useState<string>('mod.yaml');
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [iconError, setIconError] = useState<string | null>(null);
   const [autoOptimizeIcon, setAutoOptimizeIcon] = useState(true);
 
-  const gradeInfo = getGradeInfo(item.grade);
-  const budget = useMemo(() => computePassiveBudget(item), [item]);
-  const stages = useMemo(() => computeUpgradeStages(meta.id, item), [meta.id, item]);
+  const patch = (change: Partial<ItemDraft>) => updateItem(item.uid, (prev) => ({ ...prev, ...change }));
+  const patchSkill = (change: Partial<BattleSkillDraft>) =>
+    updateItem(item.uid, (prev) => ({ ...prev, skill: { ...prev.skill, ...change } }));
+
+  const slug = useMemo(() => assignSlugs(items).slugs.get(item.uid)!, [items, item.uid]);
+  const stages = useMemo(() => computeUpgradeStages(meta.id, item, slug), [meta.id, item, slug]);
+  // `lang` is a dependency because the generated texts and messages follow the interface language.
   const bundle = useMemo(
-    () => generateModBundle(meta, items, setDraft, importedItems),
-    [meta, items, setDraft, importedItems],
+    () => generateModBundle(meta, items, setDraft, importedItems, carried),
+    [meta, items, setDraft, importedItems, carried, lang],
   );
-  const liveIssues = useMemo(() => validateModFiles(bundle.files), [bundle.files]);
+  const issues = useMemo(
+    () => [...bundle.issues, ...validateModFiles(bundle.files)].filter((i) => i.severity !== 'info'),
+    [bundle],
+  );
+  const errorCount = issues.filter((i) => i.severity === 'error').length;
+  const isClean = issues.length === 0;
+
+  const base = stages[0];
+  const role = roleOfDraft(item);
+  const skillOn = hasSkill(item);
+  const offScale = item.grade >= OFF_SCALE_GRADE;
+  const budget = computePassiveBudget(item);
+  const shape = draftSkillShape(item);
+  const powerRange = skillPowerRange(shape);
+  const fees = feeRange(item.grade, base.skillPower ?? item.skill.skill_power, shape);
+  const moreKeysError = parseMoreKeys(item.moreKeysYaml).error;
+  const statLimit = soloPassiveLimit(role, item.grade, 'tested_stat');
+  const trimmed = item.autoBalance && !offScale && (budget.isOverBudget || budget.isOverSpeed);
+
+  const spiritStandard = standardSpiritualPower(role, item.grade);
+  const spiritHint = offScale
+    ? null
+    : role === 'mind_art'
+      ? t(
+          `${roundNum(spiritStandard * QUALITY_BAND.min, 2)} đến ${roundNum(spiritStandard * QUALITY_BAND.max, 2)}`,
+          `${roundNum(spiritStandard * QUALITY_BAND.min, 2)} to ${roundNum(spiritStandard * QUALITY_BAND.max, 2)}`,
+        )
+      : role === 'treasure'
+        ? t(
+            `chuẩn ${roundNum(spiritStandard, 2)}, chiếm 60% ngân sách nội tại`,
+            `standard ${roundNum(spiritStandard, 2)}, which takes 60% of the passive budget`,
+          )
+        : null;
 
   const filePaths = Object.keys(bundle.files);
-  const activePreviewPath = filePaths.includes(previewPath) ? previewPath : filePaths[0] || 'mod.yaml';
-  const activePreviewText = bundle.files[activePreviewPath] || '';
+  const ownPath = `content/items/${slug}.yaml`;
+  const activePreviewPath =
+    previewPath && filePaths.includes(previewPath) ? previewPath : filePaths.includes(ownPath) ? ownPath : filePaths[0];
 
   const handleCopyPreview = async () => {
-    await navigator.clipboard.writeText(activePreviewText);
+    await navigator.clipboard.writeText(bundle.files[activePreviewPath] ?? '');
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
-  const handleExportZip = async () => {
-    const blob = await exportBundleToZipBlob(bundle.files, bundle.binaryAssets);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${sanitizeSlug(meta.id, 'vi_du')}.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleIconFile = async (file: File | undefined) => {
+  const handleIconFile = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    // Lets the same file be chosen again after removing it
+    input.value = '';
     if (!file) return;
+    const uid = item.uid;
     setIconError(null);
     try {
-      const processed = await processUploadedIcon(file, autoOptimizeIcon);
-      updateItem(item.uid, (prev) => ({ ...prev, icon: processed }));
+      const icon = await processUploadedIcon(file, autoOptimizeIcon);
+      updateItem(uid, (prev) => ({ ...prev, icon }));
     } catch (err) {
       setIconError((err as Error).message);
     }
   };
 
-  const handleFamiliarChange = (nextFam: FamiliarKind) => {
-    updateItem(item.uid, (prev) => {
-      let nextTags = prev.tags;
-      if (nextFam === 'soul') {
-        const list = prev.tags
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean);
-        if (!list.includes('familiar')) list.push('familiar');
-        if (!list.includes('ghost')) list.push('ghost');
-        nextTags = list.join(', ');
-      }
-      return { ...prev, familiarKind: nextFam, tags: nextTags };
-    });
-  };
-
-  const handleEffectKindChange = (kind: SkillEffectKind) => {
-    const preset = EFFECT_PRESETS.find((p) => p.kind === kind);
+  const handleGradeChange = (grade: number) => {
+    const info = getGradeInfo(grade);
     updateItem(item.uid, (prev) => ({
       ...prev,
-      skill: {
-        ...prev.skill,
-        effectKind: kind,
-        effectTurns: preset ? preset.turns : prev.skill.effectTurns,
-        effectRatio: preset ? preset.ratio : prev.skill.effectRatio,
-        effectChance: preset ? preset.chance : prev.skill.effectChance,
-      },
+      grade,
+      realm: prev.autoBalance || grade === 1 ? info.realm : prev.realm,
+      price: prev.autoBalance ? info.priceBase : prev.price,
+      upgrades: Math.min(prev.upgrades, 8 - grade),
     }));
   };
 
-  const errorCount = liveIssues.filter((i) => i.severity === 'error').length;
-  const warnCount = liveIssues.filter((i) => i.severity === 'warning').length;
+  const handleAutoBalanceChange = (autoBalance: boolean) => {
+    // Turning it off starts manual editing from the balanced numbers.
+    if (autoBalance) patch({ autoBalance });
+    else {
+      updateItem(item.uid, (prev) => ({
+        ...prev,
+        autoBalance,
+        realm: base.realm,
+        price: base.price,
+        skill: {
+          ...prev.skill,
+          skill_power: base.skillPower ?? prev.skill.skill_power,
+          fee: base.fee ?? prev.skill.fee,
+        },
+      }));
+    }
+  };
+
+  const handleFamiliarChange = (familiarKind: FamiliarKind) => {
+    const tags = item.tags.split(',').map((x) => x.trim()).filter(Boolean);
+    if (familiarKind === 'soul') for (const tag of ['familiar', 'ghost']) if (!tags.includes(tag)) tags.push(tag);
+    patch({ familiarKind, tags: tags.join(', ') });
+  };
+
+  const handleEffectKindChange = (effectKind: string) => {
+    const preset = EFFECT_PRESETS.find((p) => p.kind === effectKind);
+    patchSkill({
+      effectKind,
+      ...(preset ? { effectTurns: preset.turns, effectRatio: preset.ratio, effectChance: preset.chance } : {}),
+    });
+  };
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* LEFT COLUMN: Item List + Form */}
       <div className="space-y-4 lg:col-span-7">
-        {/* Multi-item switcher */}
+        {/* Items of the mod */}
         <div className="studio-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-ink">Danh Sách Vật Phẩm ({items.length})</h2>
+            <h2 className="text-sm font-bold text-ink">
+              {t('Vật phẩm trong mod', 'Items in this mod')} ({items.length})
+            </h2>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={addItem}
                 className="inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
               >
-                <Plus className="h-3.5 w-3.5" /> Thêm Vật Phẩm
+                <Plus className="h-3.5 w-3.5" /> {t('Thêm vật phẩm', 'Add item to mod')}
               </button>
               <button
                 type="button"
                 onClick={() => duplicateItem(item.uid)}
                 className="inline-flex items-center gap-1 rounded-md border border-border-warm bg-paper px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-ink"
               >
-                <Copy className="h-3.5 w-3.5" /> Nhân Bản
+                <Copy className="h-3.5 w-3.5" /> {t('Nhân bản', 'Duplicate')}
               </button>
               <button
                 type="button"
@@ -164,230 +231,232 @@ export function ForgeWorkspace() {
                 onClick={() => deleteItem(item.uid)}
                 className="inline-flex items-center gap-1 rounded-md border border-border-warm bg-paper px-2.5 py-1.5 text-xs font-medium text-vermilion disabled:opacity-40"
               >
-                <Trash2 className="h-3.5 w-3.5" /> Xóa
+                <Trash2 className="h-3.5 w-3.5" /> {t('Xóa', 'Delete')}
               </button>
             </div>
           </div>
 
           <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {items.map((it) => {
-              const selected = it.uid === item.uid;
-              const g = getGradeInfo(it.grade);
-              return (
-                <button
-                  key={it.uid}
-                  type="button"
-                  onClick={() => selectItem(it.uid)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
-                    selected
-                      ? 'border-vermilion bg-vermilion/10 font-semibold text-ink'
-                      : 'border-border-warm bg-white text-ink-muted hover:border-gold'
-                  }`}
-                >
-                  <div>{it.name || it.slug}</div>
-                  <div className="font-mono text-[10px] text-ink-muted">
-                    Bậc {it.grade} ({g.viName}) · {it.type === 'artifact' ? 'Pháp Khí' : 'Công Pháp'}
-                  </div>
-                </button>
-              );
-            })}
+            {items.map((it) => (
+              <button
+                key={it.uid}
+                type="button"
+                onClick={() => {
+                  selectItem(it.uid);
+                  setPreviewPath(null);
+                }}
+                className={`rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                  it.uid === item.uid
+                    ? 'border-vermilion bg-vermilion/10 font-semibold text-ink'
+                    : 'border-border-warm bg-white text-ink-muted hover:border-gold'
+                }`}
+              >
+                <div>{it.name || it.slug}</div>
+                <div className="font-mono text-[10px] text-ink-muted">
+                  {t('Bậc', 'Grade')} {it.grade} ({gradeName(it.grade)}) · {it.type}
+                </div>
+              </button>
+            ))}
           </div>
+          {carried && (
+            <p className="mt-2 text-[11px] text-ink-muted">
+              {t(
+                `Đang sửa mod đã mở. ${Object.keys(carried.files).length + Object.keys(carried.assets).length} file khác của mod được giữ nguyên khi xuất.`,
+                `Editing an opened mod. Its ${Object.keys(carried.files).length + Object.keys(carried.assets).length} other files are kept when you export.`,
+              )}
+            </p>
+          )}
         </div>
 
-        {/* Core Item Metadata */}
+        {/* Basics */}
         <section className="studio-card space-y-3">
-          <div className="flex items-center justify-between border-b border-border-warm pb-2">
-            <h2 className="text-base font-bold text-ink">Thông Tin Cơ Bản</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-warm pb-2">
+            <h2 className="text-base font-bold text-ink">{t('Thông tin cơ bản', 'Item')}</h2>
             <span className="rounded-full bg-paper-muted px-2.5 py-0.5 font-mono text-[11px] font-semibold text-vermilion">
-              item.{sanitizeSlug(meta.id, 'vi_du')}_{sanitizeSlug(item.slug, 'vat_pham')}
+              {base.fullId}
             </span>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="field-label">
-                Type (Loại)
-                <Tooltip text="artifact = Pháp khí / bảo vật (phap_khi). technique = Công pháp / chiến kỹ (cong_phap)." />
-              </label>
+            <Field
+              label={t('Loại', 'Type')}
+              tip={t(
+                'artifact là pháp khí hoặc bảo vật (phap_khi). technique là công pháp hoặc chiến kỹ (cong_phap).',
+                'artifact is a magic weapon or treasure (phap_khi). technique is a cultivation method or battle art (cong_phap).',
+              )}
+            >
               <select
                 className="field-input"
                 value={item.type}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, type: e.target.value as ItemCategory }))}
+                onChange={(e) => patch({ type: e.target.value as ItemCategory })}
               >
-                <option value="artifact">artifact (Pháp Khí / phap_khi)</option>
-                <option value="technique">technique (Công Pháp / cong_phap)</option>
+                <option value="artifact">artifact (phap_khi)</option>
+                <option value="technique">technique (cong_phap)</option>
               </select>
-            </div>
-
-            <div>
-              <label className="field-label">
-                Id (a-z, 0-9, _)
-                <Tooltip text="ID riêng của vật phẩm. ID đầy đủ là item.<mod_id>_<id>." />
-              </label>
+            </Field>
+            <Field
+              label="Id (a-z, 0-9, _)"
+              tip={t(
+                'Id riêng của vật phẩm. Id đầy đủ là item.<mod id>_<id này>.',
+                'The item’s own id. The full id is item.<mod id>_<this>.',
+              )}
+              bad={slug !== sanitizeSlug(item.slug, 'vat_pham')}
+              hint={
+                slug !== sanitizeSlug(item.slug, 'vat_pham')
+                  ? t(`Id này đã dùng, sẽ xuất là "${slug}"`, `Already used, exported as "${slug}"`)
+                  : null
+              }
+            >
               <input
                 className="field-input font-mono"
                 value={item.slug}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-                  }))
-                }
+                onChange={(e) => patch({ slug: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })}
               />
-            </div>
-
-            <div>
-              <label className="field-label">Name (Tên hiển thị)</label>
-              <input
-                className="field-input"
-                value={item.name}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, name: e.target.value }))}
-              />
-            </div>
-
-            <div>
-              <label className="field-label">
-                Hint (Gợi ý / goi_y)
-                <Tooltip text="Một dòng gợi ý ngắn hiển thị trong đồ giám trước khi mở khóa." />
-              </label>
-              <input
-                className="field-input"
-                value={item.hint}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, hint: e.target.value }))}
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="field-label">Description (Mô tả)</label>
+            </Field>
+            <Field label={t('Tên', 'Name')} tip={t('Tên người chơi thấy.', 'The item name players see.')}>
+              <input className="field-input" value={item.name} onChange={(e) => patch({ name: e.target.value })} />
+            </Field>
+            <Field
+              label={t('Gợi ý (hint)', 'Hint')}
+              tip={t(
+                'Một dòng ngắn hiện trong đồ giám trước khi mở khóa.',
+                'One short line shown in the codex before the item is unlocked.',
+              )}
+            >
+              <input className="field-input" value={item.hint} onChange={(e) => patch({ hint: e.target.value })} />
+            </Field>
+            <Field
+              className="sm:col-span-2"
+              label={t('Mô tả', 'Description')}
+              tip={t('Lời văn hiện trên vật phẩm.', 'Flavor text players see on the item.')}
+            >
               <textarea
                 rows={2}
                 className="field-input"
                 value={item.description}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, description: e.target.value }))}
+                onChange={(e) => patch({ description: e.target.value })}
               />
-            </div>
+            </Field>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div>
-              <label className="field-label">
-                Grade (1–8)
-                <Tooltip text="Phẩm cấp từ 1 (Phàm) tới 8 (Nghịch Thiên). Bậc 8 không thể vào bộ (set)." />
-              </label>
-              <select
-                className="field-input"
-                value={item.grade}
-                onChange={(e) => {
-                  const g = Number(e.target.value);
-                  const gi = getGradeInfo(g);
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    grade: g,
-                    realm: p.autoBalance ? gi.realm : g === 1 ? 0 : p.realm,
-                    price: p.autoBalance ? gi.priceBase : p.price,
-                  }));
-                }}
-              >
+            <Field
+              label={t('Bậc (1–8)', 'Grade (1–8)')}
+              tip={t(
+                'Độ hiếm từ 1 (Phàm) tới 8 (Nghịch Thiên). Mỗi lần nâng cộng 1, tối đa 8.',
+                'Rarity from 1 (Mortal) to 8 (Heaven-Defying). Each upgrade adds 1, up to 8.',
+              )}
+              hint={offScale ? t('Bậc 8 không vào được bộ', 'Grade 8 cannot join a set') : null}
+            >
+              <select className="field-input" value={item.grade} onChange={(e) => handleGradeChange(Number(e.target.value))}>
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((g) => (
                   <option key={g} value={g}>
-                    {g} — {getGradeInfo(g).viName}
+                    {g} — {gradeName(g)}
                   </option>
                 ))}
               </select>
-              {item.grade === 8 && (
-                <p className="mt-0.5 text-[10px] font-medium text-vermilion">Bậc 8 không thể ghép bộ.</p>
+            </Field>
+            <Field
+              label={t('Cảnh giới (0–5)', 'Realm (0–5)')}
+              tip={t(
+                'Cảnh giới của vật phẩm: 0 là Phàm Nhân, 5 là Hóa Thần.',
+                'Cultivation realm of the item: 0 is Mortal, 5 is Spirit Transformation.',
               )}
-            </div>
-
-            <div>
-              <label className="field-label">
-                Realm (0–5)
-                <Tooltip text="Cảnh giới yêu cầu: 0 Phàm Nhân ... 5 Hóa Thần. Bậc 1 bắt buộc là 0." />
-              </label>
+              hint={
+                item.grade === 1
+                  ? t('bậc 1 phải là 0', 'must be 0 at grade 1')
+                  : item.autoBalance
+                    ? t('đặt theo bậc', 'set by grade')
+                    : t(`hợp với bậc ${item.grade}: ${getGradeInfo(item.grade).realm}`, `fits grade ${item.grade}: ${getGradeInfo(item.grade).realm}`)
+              }
+            >
               <select
-                className="field-input"
-                value={item.grade === 1 ? 0 : item.realm}
+                className="field-input disabled:bg-paper-muted disabled:text-ink-muted"
+                value={base.realm}
                 disabled={item.grade === 1 || item.autoBalance}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, realm: Number(e.target.value) }))}
+                onChange={(e) => patch({ realm: Number(e.target.value) })}
               >
-                {Object.entries(REALM_LABELS).map(([k, lbl]) => (
+                {Object.entries(REALM_LABELS).map(([k, label]) => (
                   <option key={k} value={k}>
-                    {lbl}
+                    {pick(label)}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label className="field-label">Element (Ngũ Hành)</label>
+            </Field>
+            <Field
+              label={t('Hệ', 'Element')}
+              tip={t('Hệ của vật phẩm. neutral là không hệ.', 'The item’s element. neutral means no particular element.')}
+            >
               <select
                 className="field-input"
                 value={item.element}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, element: e.target.value as ElementKind }))}
+                onChange={(e) => patch({ element: e.target.value as ElementKind })}
               >
                 {ELEMENTS.map((el) => (
                   <option key={el.value} value={el.value}>
-                    {el.label}
+                    {pick(el.label)}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label className="field-label">
-                Price (Linh Thạch)
-                <Tooltip text="Giá mua bằng linh thạch. Mỗi bậc nâng cấp cộng thêm khoản này." />
-              </label>
-              <input
-                type="number"
-                min={0}
-                className="field-input font-mono"
-                value={item.price}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, price: Math.max(0, Number(e.target.value) || 0) }))}
+            </Field>
+            <Field
+              label={t('Giá', 'Price')}
+              tip={t(
+                'Giá bằng linh thạch. Khi tắt cân bằng tự động, mỗi lần nâng cộng thêm đúng số này.',
+                'Price in spirit stones. With auto-balance off, each upgrade adds this amount again.',
+              )}
+              hint={item.autoBalance ? t('đặt theo bậc', 'set by grade') : null}
+            >
+              <NumberInput
+                value={item.autoBalance ? base.price : item.price}
+                disabled={item.autoBalance}
+                onChange={(price) => patch({ price })}
               />
-            </div>
+            </Field>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className="field-label">
-                Tag (cách nhau dấu phẩy)
-                <Tooltip text="Nhãn để hiệu ứng khác nhận diện (vd: sword, body, familiar, ghost)." />
-              </label>
+            <Field
+              label={t('Tag (không bắt buộc)', 'Tag (optional)')}
+              tip={t(
+                'Nhãn để hiệu ứng khác nhận ra, ví dụ sword hoặc body. Cách nhau bằng dấu phẩy.',
+                'Labels other effects look for, such as sword or body. Separate with commas.',
+              )}
+            >
               <input
                 className="field-input font-mono text-xs"
                 value={item.tags}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, tags: e.target.value }))}
+                onChange={(e) => patch({ tags: e.target.value })}
                 placeholder="artifact, sword"
               />
-            </div>
-
-            <div>
-              <label className="field-label">
-                Weapon kind (Pháp khí)
-                <Tooltip text="Chỉ dành cho artifact. Gắn đặc tính chiến đấu chung của loại binh khí vào chiêu thức." />
-              </label>
+            </Field>
+            <Field
+              label={t('Loại binh khí', 'Weapon kind')}
+              tip={t(
+                'Chỉ dành cho artifact. Chiêu của vật phẩm nhận đặc tính chung của loại binh khí.',
+                'Artifacts only. Gives that weapon kind’s shared battle trait to its skills.',
+              )}
+            >
               <select
-                className="field-input"
+                className="field-input disabled:bg-paper-muted disabled:text-ink-muted"
                 disabled={item.type !== 'artifact'}
                 value={item.type === 'artifact' ? item.weaponKind : ''}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({ ...p, weaponKind: e.target.value as WeaponKind }))
-                }
+                onChange={(e) => patch({ weaponKind: e.target.value as WeaponKind })}
               >
                 {WEAPON_KINDS.map((wk) => (
                   <option key={wk.value} value={wk.value}>
-                    {wk.label}
+                    {pick(wk.label)}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label className="field-label">
-                Familiar control (Ngự lực)
-                <Tooltip text="Giảm chi phí ngự lực của một loại linh sủng. Luyện Hồn Quyết dùng soul (−20%) kèm tag familiar, ghost." />
-              </label>
+            </Field>
+            <Field
+              label={t('Ngự lực (familiar)', 'Familiar control (Ngự lực)')}
+              tip={t(
+                'Giảm chi phí ngự lực của một loại linh sủng. Luyện Hồn Quyết của game dùng soul, giảm 20%, kèm tag familiar và ghost. Các loại khác chưa được thử.',
+                'Lowers the control cost of one kind of familiar. The base technique Luyện Hồn Quyết uses soul and shows −20% in game. It also has the tags familiar and ghost. Other kinds are untested.',
+              )}
+            >
               <select
                 className="field-input"
                 value={item.familiarKind}
@@ -395,49 +464,53 @@ export function ForgeWorkspace() {
               >
                 {FAMILIAR_KINDS.map((fk) => (
                   <option key={fk.value} value={fk.value}>
-                    {fk.label}
+                    {pick(fk.label)}
                   </option>
                 ))}
               </select>
-            </div>
+            </Field>
           </div>
 
-          {/* Meridian Shape */}
           <div className="pt-1">
-            <label className="field-label">
-              Shape (Lưới Kinh Mạch)
-              <Tooltip text="Nhấn ô trên lưới 5x5 hoặc chọn mẫu nhanh để tạo hình chiếm chỗ kinh mạch." />
-            </label>
-            <MeridianGrid
-              shape={item.shape}
-              onChange={(nextShape) => updateItem(item.uid, (p) => ({ ...p, shape: nextShape }))}
-            />
+            <div className="field-label">
+              {t('Hình (các hàng X)', 'Shape (X rows)')}
+              <Tooltip
+                text={t(
+                  'Số ô vật phẩm chiếm trên lưới kinh mạch. Bấm ô trên lưới hoặc chọn mẫu.',
+                  'Cells the item takes on the meridian grid. Click cells or pick a preset.',
+                )}
+              />
+            </div>
+            <MeridianGrid shape={item.shape} onChange={(next) => patch({ shape: next })} />
           </div>
 
-          {/* Icon Upload + Auto WebP 128x128 <= 70kB */}
+          {/* Icon */}
           <div className="rounded-lg border border-border-warm bg-paper p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="field-label mb-0">
+              <div className="field-label mb-0">
                 <ImageIcon className="h-3.5 w-3.5 text-gold" />
-                Icon (.webp / .png, tối đa 1 MB — khuyến nghị 128×128 ≤ 70 kB)
-              </label>
+                {t('Icon (webp hoặc png, tối đa 1 MB)', 'Icon (webp or png, max 1 MB)')}
+              </div>
               <label className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
                 <input
                   type="checkbox"
                   checked={autoOptimizeIcon}
                   onChange={(e) => setAutoOptimizeIcon(e.target.checked)}
                 />
-                Tự nén về 128×128 RGBA WebP ≤ 70 kB
+                {t('Tự thu về webp 128×128, tối đa 70 kB', 'Shrink to a 128×128 webp of at most 70 kB')}
               </label>
             </div>
 
             <div className="mt-2 flex flex-wrap items-center gap-3">
-              <input
-                type="file"
-                accept="image/webp,image/png"
-                onChange={(e) => handleIconFile(e.target.files?.[0])}
-                className="text-xs file:mr-2 file:rounded-md file:border-0 file:bg-ink file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-paper"
-              />
+              <label className="cursor-pointer rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-paper focus-within:ring-2 focus-within:ring-vermilion/40">
+                {t('Chọn ảnh', 'Choose image')}
+                <input
+                  type="file"
+                  accept="image/webp,image/png"
+                  className="sr-only"
+                  onChange={(e) => handleIconFile(e.target)}
+                />
+              </label>
               {item.icon && (
                 <div className="flex items-center gap-2 rounded-md border border-border-warm bg-white px-2.5 py-1.5">
                   <img
@@ -447,23 +520,16 @@ export function ForgeWorkspace() {
                   />
                   <div className="text-[11px]">
                     <div className="font-mono font-semibold text-ink">{item.icon.filename}</div>
-                    <div
-                      className={
-                        item.icon.sizeBytes <= 70 * 1024
-                          ? 'font-semibold text-jade'
-                          : 'font-semibold text-gold'
-                      }
-                    >
-                      {(item.icon.sizeBytes / 1024).toFixed(1)} kB{' '}
-                      {item.icon.optimized ? '· Đã tối ưu 128×128' : ''}
+                    <div className={item.icon.sizeBytes <= 1024 * 1024 ? 'font-semibold text-jade' : 'font-semibold text-vermilion'}>
+                      {(item.icon.sizeBytes / 1024).toFixed(1)} kB
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => updateItem(item.uid, (p) => ({ ...p, icon: null }))}
+                    onClick={() => patch({ icon: null })}
                     className="ml-1 text-xs text-vermilion hover:underline"
                   >
-                    Gỡ
+                    {t('Gỡ', 'Remove')}
                   </button>
                 </div>
               )}
@@ -472,492 +538,489 @@ export function ForgeWorkspace() {
           </div>
         </section>
 
-        {/* Passives + Tested Stats + Shared Budget Meter */}
+        {/* Passives */}
         <section className="studio-card space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-warm pb-2">
             <div>
-              <h2 className="text-base font-bold text-ink">Nội Tại (Passives) & Thuộc Tính (tested_stat)</h2>
+              <h2 className="text-base font-bold text-ink">{t('Nội tại (để trống = không có)', 'Passive effects (blank = none)')}</h2>
               <p className="text-[11px] text-ink-muted">
-                Ngân sách chung theo bậc {item.grade} ({gradeInfo.viName}, hệ số ×{gradeInfo.passiveScale}).
+                {offScale
+                  ? t('Bậc 8 nằm ngoài thang, game không kiểm tra khoảng.', 'Grade 8 is outside the scale, so the game does not check ranges.')
+                  : budget.checkedByGame
+                    ? t(
+                        'Mọi nội tại và chỉ số dùng chung một ngân sách theo bậc.',
+                        'All passives and character stats share one budget that grows with the grade.',
+                      )
+                    : t(
+                        'Game chỉ kiểm tra vật phẩm không có chiêu. Với món có chiêu, các mức dưới đây là gợi ý.',
+                        'The game only checks items without a skill. For an item with a skill these limits are a guide.',
+                      )}
               </p>
             </div>
-            {budget.isOverBudget && (
+            {!offScale && (budget.isOverBudget || budget.isOverSpeed) && (
               <button
                 type="button"
                 onClick={autoScaleSelectedPassives}
                 className="inline-flex items-center gap-1 rounded-md bg-vermilion px-2.5 py-1.5 text-xs font-semibold text-paper hover:bg-vermilion-dark"
               >
-                <Scale className="h-3.5 w-3.5" /> Auto-Scale về 98%
+                <Scale className="h-3.5 w-3.5" /> {t('Hạ về mức tối đa', 'Lower to the maximum')}
               </button>
             )}
           </div>
 
-          {/* Shared Budget Progress Bar */}
-          <div className="rounded-lg border border-border-warm bg-paper p-2.5">
-            <div className="mb-1 flex items-center justify-between text-xs">
-              <span className="font-semibold text-ink">
-                Ngân Sách Nội Tại Đã Dùng: {(budget.usedFraction * 100).toFixed(1)}%
-              </span>
-              <span className={budget.isOverBudget ? 'font-bold text-vermilion' : 'font-semibold text-jade'}>
-                {budget.isOverBudget ? 'Vượt trần validator!' : 'Hợp lệ'}
-              </span>
+          {!offScale && (
+            <div className="rounded-lg border border-border-warm bg-paper p-2.5">
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="font-semibold text-ink">
+                  {t('Ngân sách đã dùng', 'Budget used')}: {(budget.usedFraction * 100).toFixed(0)}%
+                </span>
+                <span className={budget.isOverBudget ? 'font-bold text-vermilion' : 'font-semibold text-jade'}>
+                  {budget.isOverBudget ? t('Vượt mức tối đa', 'Over the maximum') : t('Trong mức cho phép', 'Within the limit')}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-border-warm/60">
+                <div
+                  className={`h-full transition-all ${budget.isOverBudget ? 'bg-vermilion' : 'bg-jade'}`}
+                  style={{ width: `${Math.min(100, budget.usedFraction * 100)}%` }}
+                />
+              </div>
+              <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-[11px] text-ink-muted">
+                <span>
+                  {t('Nội tại', 'Passives')} {(budget.passiveFraction * 100).toFixed(0)}%
+                </span>
+                <span>
+                  {t('Chỉ số', 'Character stats')} {(budget.testedStatFraction * 100).toFixed(0)}%
+                </span>
+                {budget.spiritualFraction > 0 && <span>spiritual_power {(budget.spiritualFraction * 100).toFixed(0)}%</span>}
+              </div>
+              {trimmed && (
+                <p className="mt-1.5 text-[11px] font-semibold text-gold">
+                  {t(
+                    'Cân bằng tự động đang bật: file xuất ra sẽ được hạ về mức tối đa.',
+                    'Auto-balance is on: the exported values are lowered to the maximum.',
+                  )}
+                </p>
+              )}
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-border-warm/60">
-              <div
-                className={`h-full transition-all ${budget.isOverBudget ? 'bg-vermilion' : 'bg-jade'}`}
-                style={{ width: `${Math.min(100, budget.usedFraction * 100)}%` }}
-              />
-            </div>
-            <div className="mt-1 flex justify-between font-mono text-[10px] text-ink-muted">
-              <span>Passives: {(budget.passiveFraction * 100).toFixed(0)}%</span>
-              <span>
-                tested_stat: {budget.testedStatPoints}/{budget.testedStatMax} điểm ({(budget.testedStatFraction * 100).toFixed(0)}%)
-              </span>
-            </div>
-          </div>
+          )}
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div>
-              <label className="field-label">
-                spiritual_power (Linh Lực / lượt)
-                <Tooltip text="Linh lực sinh ra mỗi lượt. Công pháp bậc 1 gốc thường dùng 0.5." />
-              </label>
+            <Field
+              label="spiritual_power"
+              tip={t(
+                'Linh lực sinh ra mỗi lượt. Công pháp gốc bậc 1 dùng 0.5.',
+                'Spiritual power generated per turn. Grade 1 base techniques use 0.5.',
+              )}
+              hint={spiritHint}
+            >
               <input
                 type="number"
                 step="0.1"
                 min="0"
                 className="field-input font-mono"
                 value={item.spiritualPower}
-                placeholder="0.5"
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, spiritualPower: e.target.value }))}
+                placeholder={String(roundNum(spiritStandard, 2))}
+                onChange={(e) => patch({ spiritualPower: e.target.value })}
               />
-            </div>
+            </Field>
 
             {PASSIVE_SPECS.map((spec) => {
-              const scaledMax = (spec.grade1Max * gradeInfo.passiveScale).toFixed(3).replace(/\.?0+$/, '');
+              const limit = soloPassiveLimit(role, item.grade, spec.key);
+              const ownLimit = spec.key === 'cultivation_speed' && item.type === 'technique';
               return (
-                <div key={spec.key}>
-                  <label className="field-label">
-                    {spec.label}
-                    <Tooltip text={spec.tooltip} />
-                  </label>
+                <Field
+                  key={spec.key}
+                  label={pick(spec.label)}
+                  tip={pick(spec.tooltip)}
+                  bad={Number(item.passives[spec.key]) > limit}
+                  hint={
+                    offScale
+                      ? null
+                      : ownLimit
+                        ? t(`tối đa ${limit}`, `max ${limit}`)
+                        : t(`tối đa ${limit} nếu dùng một mình`, `max ${limit} if used alone (shared budget)`)
+                  }
+                >
                   <input
                     type="number"
                     step={spec.step}
                     min="0"
                     className="field-input font-mono"
                     value={item.passives[spec.key]}
-                    placeholder={`vd: ${spec.placeholder} (max ~${scaledMax})`}
-                    onChange={(e) =>
-                      updateItem(item.uid, (p) => ({
-                        ...p,
-                        passives: { ...p.passives, [spec.key]: e.target.value },
-                      }))
-                    }
+                    placeholder={spec.placeholder}
+                    onChange={(e) => patch({ passives: { ...item.passives, [spec.key]: e.target.value } })}
                   />
-                </div>
+                </Field>
               );
             })}
           </div>
 
           <div className="pt-2">
-            <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-muted">
-              Character Stats (tested_stat — số nguyên)
+            <h3 className="mb-2 text-xs font-bold text-ink-muted">
+              {t('Chỉ số nhân vật (tested_stat)', 'Character stats (tested_stat)')}
             </h3>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {TESTED_STAT_SPECS.map((spec) => (
-                <div key={spec.key}>
-                  <label className="field-label">
-                    {spec.viLabel}
-                    <Tooltip text={spec.tooltip} />
-                  </label>
+                <Field
+                  key={spec.key}
+                  label={pick(spec.label)}
+                  tip={pick(spec.tooltip)}
+                  bad={Number(item.testedStats[spec.key]) > statLimit}
+                  hint={offScale ? null : t(`tối đa ${statLimit} (chung ngân sách)`, `max ${statLimit} (shared budget)`)}
+                >
                   <input
                     type="number"
                     step="1"
                     min="0"
                     className="field-input font-mono"
                     value={item.testedStats[spec.key]}
-                    placeholder={`0..${budget.testedStatMax}`}
-                    onChange={(e) =>
-                      updateItem(item.uid, (p) => ({
-                        ...p,
-                        testedStats: { ...p.testedStats, [spec.key]: e.target.value },
-                      }))
-                    }
+                    onChange={(e) => patch({ testedStats: { ...item.testedStats, [spec.key]: e.target.value } })}
                   />
-                </div>
+                </Field>
               ))}
             </div>
           </div>
 
-          <div className="pt-2">
-            <label className="field-label">
-              More keys (YAML nâng cao — ghép vào cấp cao nhất của vật phẩm)
-              <Tooltip text="Dán các trường YAML đặc biệt mà form chưa có (vd: across_lives: true, school_passive: array_mastery). Không lặp lại key form đã sinh." />
-            </label>
+          <Field
+            className="pt-2"
+            label={t('More keys (nâng cao): YAML chép từ vật phẩm thật', 'More keys (advanced): top-level YAML copied from a real item')}
+            tip={t(
+              'Dành cho khóa mà form chưa có. Đừng lặp lại khóa form đã ghi, ví dụ passives.',
+              'For keys this form lacks. Do not repeat a key the form already writes, such as passives.',
+            )}
+            bad
+            hint={moreKeysError && t(`Sai YAML, bị bỏ qua: ${moreKeysError}`, `Not valid YAML, left out: ${moreKeysError}`)}
+          >
             <textarea
               rows={2}
               className="field-input font-mono text-xs"
               value={item.moreKeysYaml}
               placeholder="across_lives: true"
-              onChange={(e) => updateItem(item.uid, (p) => ({ ...p, moreKeysYaml: e.target.value }))}
+              onChange={(e) => patch({ moreKeysYaml: e.target.value })}
             />
-          </div>
+          </Field>
         </section>
 
-        {/* Battle Skill */}
+        {/* Battle skill */}
         <section className="studio-card space-y-3">
-          <div className="border-b border-border-warm pb-2">
-            <h2 className="text-base font-bold text-ink">Chiêu Thức Chiến Đấu (Battle Skill)</h2>
-            <p className="text-[11px] text-ink-muted">Để trống tên chiêu nếu vật phẩm chỉ cộng nội tại.</p>
-          </div>
+          <h2 className="border-b border-border-warm pb-2 text-base font-bold text-ink">
+            {t('Chiêu thức (để trống tên nếu không có)', 'Battle skill (leave name blank for none)')}
+          </h2>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="field-label">Skill name (Tên chiêu)</label>
-              <input
-                className="field-input"
-                value={item.skill.name}
-                placeholder="Thanh Phong Trảm"
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({ ...p, skill: { ...p.skill, name: e.target.value } }))
-                }
-              />
-            </div>
-
-            <div>
-              <label className="field-label">Skill type (Loại chiêu)</label>
+            <Field className="sm:col-span-2" label={t('Tên chiêu', 'Skill name')}>
+              <input className="field-input" value={item.skill.name} onChange={(e) => patchSkill({ name: e.target.value })} />
+            </Field>
+            <Field
+              label={t('Loại chiêu', 'Skill type')}
+              tip={t(
+                'attack gây sát thương, defense bảo vệ, healing hồi phục, crowd_control khống chế địch.',
+                'attack deals damage, defense protects, healing restores, crowd_control hinders the enemy.',
+              )}
+            >
               <select
                 className="field-input"
                 value={item.skill.skill_type}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    skill: { ...p.skill, skill_type: e.target.value as SkillType },
-                  }))
-                }
+                onChange={(e) => patchSkill({ skill_type: e.target.value as SkillType })}
               >
-                <option value="attack">attack (Công kích)</option>
-                <option value="defense">defense (Phòng thủ)</option>
-                <option value="healing">healing (Hồi phục)</option>
-                <option value="crowd_control">crowd_control (Khống chế)</option>
+                <option value="attack">{t('attack (công)', 'attack')}</option>
+                <option value="defense">{t('defense (thủ)', 'defense')}</option>
+                <option value="healing">{t('healing (hồi phục)', 'healing')}</option>
+                <option value="crowd_control">{t('crowd_control (khống chế)', 'crowd_control')}</option>
               </select>
-            </div>
+            </Field>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            <div>
-              <label className="field-label">
-                skill_power
-                <Tooltip text={`Hệ số uy lực. Bậc ${item.grade}: chuẩn ${gradeInfo.skillPowerBase}, tối đa ~${gradeInfo.skillPowerMax}.`} />
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0"
-                className="field-input font-mono"
-                value={item.skill.skill_power}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    skill: { ...p.skill, skill_power: Number(e.target.value) || 0 },
-                  }))
-                }
+            <Field
+              label="skill_power"
+              tip={t(
+                'Hệ số uy lực. Khoảng hợp lệ phụ thuộc cooldown, mục tiêu và hiệu ứng, không phụ thuộc bậc.',
+                'Strength multiplier of the skill. The accepted range depends on cooldown, targets and effects, not on the grade.',
+              )}
+              bad={skillOn && !offScale && !item.autoBalance && outside(item.skill.skill_power, powerRange)}
+              hint={
+                !skillOn
+                  ? null
+                  : item.autoBalance && base.skillPower !== item.skill.skill_power
+                    ? t(`xuất ra ${base.skillPower} (${powerRange.min} đến ${powerRange.max})`, `exported as ${base.skillPower} (${powerRange.min} to ${powerRange.max})`)
+                    : t(`${powerRange.min} đến ${powerRange.max}`, `${powerRange.min} to ${powerRange.max}`)
+              }
+            >
+              <NumberInput value={item.skill.skill_power} step={0.05} onChange={(skill_power) => patchSkill({ skill_power })} />
+            </Field>
+            <Field
+              label="fee"
+              tip={t('Linh lực tốn mỗi lần dùng.', 'Spiritual power spent on each use.')}
+              bad={skillOn && !offScale && !item.autoBalance && outside(item.skill.fee, fees)}
+              hint={
+                !skillOn
+                  ? null
+                  : item.autoBalance
+                    ? t('đặt theo bậc', 'set by grade')
+                    : t(`${fees.min} đến ${fees.max}`, `${fees.min} to ${fees.max}`)
+              }
+            >
+              <NumberInput
+                value={item.autoBalance ? base.fee ?? item.skill.fee : item.skill.fee}
+                step={0.1}
+                disabled={item.autoBalance}
+                onChange={(fee) => patchSkill({ fee })}
               />
-            </div>
-
-            <div>
-              <label className="field-label">
-                fee (Linh lực)
-                <Tooltip text={`Bậc ${item.grade}: khuyến nghị ${gradeInfo.feeMin}–${gradeInfo.feeMax}.`} />
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                className="field-input font-mono"
-                value={item.skill.fee}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    skill: { ...p.skill, fee: Number(e.target.value) || 0 },
-                  }))
-                }
-              />
-            </div>
-
-            <div>
-              <label className="field-label">cooldown (Lượt)</label>
-              <input
-                type="number"
-                min="0"
-                className="field-input font-mono"
-                value={item.skill.cooldown}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    skill: { ...p.skill, cooldown: Math.max(0, Number(e.target.value) || 0) },
-                  }))
-                }
-              />
-            </div>
-
-            <div>
-              <label className="field-label">
-                Burn ma niệm
-                <Tooltip text="Đốt ma niệm khi thi triển chiêu (vd: công pháp băng bậc 3 dùng 10). Để trống nếu không." />
-              </label>
+            </Field>
+            <Field label="cooldown" tip={t('Số lượt chờ trước khi dùng lại.', 'Turns to wait before using the skill again.')}>
+              <NumberInput value={item.skill.cooldown} onChange={(n) => patchSkill({ cooldown: Math.round(n) })} />
+            </Field>
+            <Field
+              label={t('Đốt ma niệm (burn)', 'Burn ma niệm (burn)')}
+              tip={t(
+                'Ma niệm tốn khi dùng chiêu. Một công pháp băng gốc bậc 3 dùng 10. Để trống nếu không có.',
+                'Đốt ma niệm: demonic intent spent to cast the skill. A base grade 3 ice technique uses 10. Leave blank for none.',
+              )}
+            >
               <input
                 type="number"
                 min="0"
                 className="field-input font-mono"
                 value={item.skill.burn}
-                placeholder="10"
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({ ...p, skill: { ...p.skill, burn: e.target.value } }))
-                }
+                onChange={(e) => patchSkill({ burn: e.target.value })}
               />
-            </div>
-
-            <div>
-              <label className="field-label">Targets (scope)</label>
+            </Field>
+            <Field
+              label={t('Mục tiêu (scope)', 'Targets (scope)')}
+              tip={t(
+                'spread lan sang địch khác, all đánh mọi địch.',
+                'Who the skill hits. spread splashes onto other enemies, all hits every enemy.',
+              )}
+            >
               <select
                 className="field-input"
                 value={item.skill.scope}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    skill: { ...p.skill, scope: e.target.value as SkillScope },
-                  }))
-                }
+                onChange={(e) => patchSkill({ scope: e.target.value as SkillScope })}
               >
-                <option value="">Đơn mục tiêu (mặc định)</option>
-                <option value="spread">spread (Lan mục tiêu khác)</option>
-                <option value="all">all (Toàn bộ địch)</option>
-                <option value="self">self (Bản thân)</option>
-                <option value="allies">allies (Toàn đồng minh)</option>
-                <option value="weakest">weakest (Đồng minh yếu nhất)</option>
+                <option value="">{t('một mục tiêu', 'one target')}</option>
+                <option value="spread">{t('spread (lan)', 'spread')}</option>
+                <option value="all">{t('all (mọi địch)', 'all')}</option>
+                <option value="self">{t('self (bản thân)', 'self')}</option>
+                <option value="allies">{t('allies (đồng minh)', 'allies')}</option>
+                <option value="weakest">{t('weakest (đồng minh yếu nhất)', 'weakest (ally)')}</option>
               </select>
-            </div>
+            </Field>
           </div>
 
-          {/* Skill Effect */}
           <div className="grid grid-cols-1 gap-3 rounded-lg border border-border-warm bg-paper p-3 sm:grid-cols-4">
-            <div className="sm:col-span-2">
-              <label className="field-label">
-                Effect kind (Hiệu ứng phụ)
-                <Tooltip text="Chọn hiệu ứng sẽ tự điền turns, ratio và chance tiêu chuẩn." />
-              </label>
+            <Field
+              className="sm:col-span-2"
+              label={t('Hiệu ứng', 'Effect kind')}
+              tip={t(
+                'Chọn hiệu ứng sẽ điền turns, ratio và chance thường dùng. afterimage có trong vật phẩm gốc, hãy thử các loại khác trong game.',
+                'Picking one fills in typical turns, ratio and chance. afterimage (Lingering Echo) is in a base item; test others.',
+              )}
+            >
               <select
                 className="field-input"
                 value={item.skill.effectKind}
-                onChange={(e) => handleEffectKindChange(e.target.value as SkillEffectKind)}
+                onChange={(e) => handleEffectKindChange(e.target.value)}
               >
                 {EFFECT_PRESETS.map((eff) => (
                   <option key={eff.kind} value={eff.kind}>
-                    {eff.label}
+                    {pick(eff.label)}
                   </option>
                 ))}
+                {!EFFECT_PRESETS.some((p) => p.kind === item.skill.effectKind) && (
+                  <option value={item.skill.effectKind}>{item.skill.effectKind}</option>
+                )}
               </select>
-            </div>
+            </Field>
 
             {item.skill.effectKind === 'detonate' && (
-              <div className="sm:col-span-2">
-                <label className="field-label">detonate which status</label>
+              <Field
+                className="sm:col-span-2"
+                label={t('detonate: trạng thái bị kích nổ', 'detonate which status')}
+                tip={t('Chỉ dùng cho detonate.', 'Only used by detonate: the status it bursts.')}
+              >
                 <select
                   className="field-input"
                   value={item.skill.detonateStatus}
-                  onChange={(e) =>
-                    updateItem(item.uid, (p) => ({
-                      ...p,
-                      skill: { ...p.skill, detonateStatus: e.target.value as DetonateStatus },
-                    }))
-                  }
+                  onChange={(e) => patchSkill({ detonateStatus: e.target.value as DetonateStatus })}
                 >
-                  {(['bleed', 'burn', 'chill', 'poison', 'decay', 'sunder'] as DetonateStatus[]).map((st) => (
+                  {DETONATE_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {st}
                     </option>
                   ))}
                 </select>
-              </div>
+              </Field>
             )}
 
             {item.skill.effectKind && (
-              <>
-                <div>
-                  <label className="field-label">turns</label>
-                  <input
-                    type="number"
-                    min="1"
-                    className="field-input font-mono"
-                    value={item.skill.effectTurns}
-                    onChange={(e) =>
-                      updateItem(item.uid, (p) => ({
-                        ...p,
-                        skill: { ...p.skill, effectTurns: Math.max(1, Number(e.target.value) || 1) },
-                      }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="field-label">ratio (0.3 = 30%)</label>
-                  <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    className="field-input font-mono"
-                    value={item.skill.effectRatio}
-                    onChange={(e) =>
-                      updateItem(item.uid, (p) => ({
-                        ...p,
-                        skill: { ...p.skill, effectRatio: Number(e.target.value) || 0 },
-                      }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="field-label">chance (0–1)</label>
-                  <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    max="1"
-                    className="field-input font-mono"
-                    value={item.skill.effectChance}
-                    onChange={(e) =>
-                      updateItem(item.uid, (p) => ({
-                        ...p,
-                        skill: { ...p.skill, effectChance: Math.min(1, Math.max(0, Number(e.target.value) || 0)) },
-                      }))
-                    }
-                  />
-                </div>
-              </>
+              <div className="grid grid-cols-3 gap-3 sm:col-span-4">
+                <Field label="turns" tip={t('Hiệu ứng kéo dài mấy lượt.', 'How many turns the effect lasts.')}>
+                  <NumberInput min={1} value={item.skill.effectTurns} onChange={(n) => patchSkill({ effectTurns: Math.round(n) })} />
+                </Field>
+                <Field label="ratio" tip={t('Độ mạnh dạng thập phân: 0.3 là 30%.', 'Strength of the effect as a fraction: 0.3 is 30%.')}>
+                  <NumberInput step={0.05} value={item.skill.effectRatio} onChange={(effectRatio) => patchSkill({ effectRatio })} />
+                </Field>
+                <Field
+                  label="chance (0–1)"
+                  tip={t('Xác suất xảy ra: 1 là luôn luôn, 0.5 là một nửa số lần.', 'Probability the effect happens: 1 is always, 0.5 is half the time.')}
+                >
+                  <NumberInput step={0.05} max={1} value={item.skill.effectChance} onChange={(effectChance) => patchSkill({ effectChance })} />
+                </Field>
+              </div>
             )}
           </div>
         </section>
 
-        {/* Upgrade & Recipe Settings */}
+        {/* Upgrades */}
         <section className="studio-card space-y-3">
           <h2 className="border-b border-border-warm pb-2 text-base font-bold text-ink">
-            Nâng Bậc (Upgrades) & Đồ Phổ Chế Tạo
+            {t('Nâng bậc và công thức', 'Upgrades and recipe')}
           </h2>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="flex items-center gap-2 text-xs font-semibold text-ink">
+          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+            <label className="flex items-center gap-2">
               <input
                 type="checkbox"
                 checked={item.autoBalance}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, autoBalance: e.target.checked }))}
+                onChange={(e) => handleAutoBalanceChange(e.target.checked)}
               />
-              Auto-balance to game rules
-              <Tooltip text="Tự động cân bằng realm, price, fee, skill_power và passives theo giới hạn validator từng bậc." />
+              {t('Tự cân bằng theo luật game', 'Auto-balance to game rules')}
             </label>
-
-            <label className="flex items-center gap-2 text-xs font-semibold text-ink">
-              <input
-                type="checkbox"
-                checked={item.includeRecipe}
-                onChange={(e) => updateItem(item.uid, (p) => ({ ...p, includeRecipe: e.target.checked }))}
-              />
-              Sinh kèm công thức chế tạo (dp.*)
-            </label>
+            <Tooltip
+              text={t(
+                'Đặt cảnh giới, giá, fee, uy lực chiêu và nội tại theo bậc, dùng giới hạn của game.',
+                'Sets realm, price, fee, skill power and passive strength by grade, using the game’s limits.',
+              )}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="field-label">
-                Upgrades (0–{Math.max(0, 8 - item.grade)})
-                <Tooltip text="Số bậc nâng cấp sinh thêm (_t2, _t3...). 7 lần nâng tạo tổng cộng 8 giai đoạn." />
-              </label>
-              <input
-                type="number"
-                min="0"
-                max={Math.max(0, 8 - item.grade)}
-                className="field-input font-mono"
+            <Field
+              label={t(`Số lần nâng (0–${8 - item.grade})`, `Upgrades (0–${8 - item.grade})`)}
+              tip={t(
+                'Tạo thêm bao nhiêu bản nâng bậc. Bậc 1 với 7 lần nâng có tổng cộng 8 giai đoạn. Trong game, nâng tốn linh thạch bằng chênh lệch giá.',
+                'How many upgraded versions to create. 7 gives 8 stages in total. In the game an upgrade costs the price difference in spirit stones.',
+              )}
+            >
+              <NumberInput
                 value={item.upgrades}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({
-                    ...p,
-                    upgrades: Math.min(Math.max(0, 8 - p.grade), Math.max(0, Number(e.target.value) || 0)),
-                  }))
-                }
+                max={8 - item.grade}
+                disabled={item.grade === 8}
+                onChange={(n) => patch({ upgrades: Math.round(n) })}
               />
-            </div>
-
-            <div>
-              <label className="field-label">
-                Stat multiplier / upgrade
-                <Tooltip text="Chỉ dùng khi tắt Auto-balance. Nhân uy lực & nội tại theo mỗi bậc nâng." />
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="1"
-                disabled={item.autoBalance}
-                className="field-input font-mono disabled:bg-paper-muted"
+            </Field>
+            <Field
+              label={t('Hệ số mỗi lần nâng', 'Stat multiplier per upgrade')}
+              tip={t(
+                'Không dùng khi bật cân bằng tự động. Khi tắt: uy lực chiêu, nội tại và linh lực nhân với số này mỗi lần nâng.',
+                'Ignored while auto-balance is on. Otherwise skill power, passives and spiritual power are multiplied by this at each upgrade.',
+              )}
+            >
+              <NumberInput
                 value={item.statMultiplier}
-                onChange={(e) =>
-                  updateItem(item.uid, (p) => ({ ...p, statMultiplier: Number(e.target.value) || 1.15 }))
-                }
+                min={1}
+                step={0.05}
+                disabled={item.autoBalance}
+                onChange={(statMultiplier) => patch({ statMultiplier })}
               />
-            </div>
+            </Field>
           </div>
+
+          {item.type === 'artifact' && (
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-ink">
+                <input
+                  type="checkbox"
+                  checked={item.includeRecipe}
+                  onChange={(e) => patch({ includeRecipe: e.target.checked })}
+                />
+                {t('Kèm công thức rèn (dp.*)', 'Add a forging recipe (dp.*)')}
+              </label>
+              {item.includeRecipe && (
+                <Field
+                  label={t('Nguyên liệu, mỗi dòng "id: số lượng"', 'Materials, one "id: count" per line')}
+                  hint={t(
+                    'Dùng id vật phẩm có trong game. App này không kiểm tra được id đó có thật hay không.',
+                    'Use item ids that exist in the game. This app cannot check whether an id exists.',
+                  )}
+                >
+                  <textarea
+                    rows={2}
+                    className="field-input font-mono text-xs"
+                    value={item.recipeMaterials}
+                    placeholder="item.thiet_khoang: 2"
+                    onChange={(e) => patch({ recipeMaterials: e.target.value })}
+                  />
+                </Field>
+              )}
+            </div>
+          )}
         </section>
       </div>
 
-      {/* RIGHT COLUMN: Live Validation, Stages Table & YAML Preview */}
+      {/* Check, stages and files */}
       <div className="space-y-4 lg:col-span-5">
-        {/* Live Schema Status */}
-        <div
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-semibold ${
-            errorCount === 0 && warnCount === 0
-              ? 'border-jade/40 bg-jade/10 text-jade'
-              : 'border-vermilion/40 bg-vermilion/10 text-vermilion'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {errorCount === 0 && warnCount === 0 ? (
-              <Sparkles className="h-4 w-4" />
-            ) : (
-              <AlertTriangle className="h-4 w-4" />
-            )}
-            <span>
-              Kiểm Tra Schema Trực Tiếp: {errorCount} Lỗi · {warnCount} Cảnh Báo
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={handleExportZip}
-            className="inline-flex items-center gap-1 rounded-md bg-ink px-2.5 py-1 text-[11px] font-semibold text-paper hover:bg-ink/85"
+        <div className="space-y-2">
+          <div
+            className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs font-semibold ${
+              isClean
+                ? 'border-jade/40 bg-jade/10 text-jade'
+                : errorCount > 0
+                  ? 'border-vermilion/40 bg-vermilion/10 text-vermilion'
+                  : 'border-gold/50 bg-gold/10 text-ink'
+            }`}
           >
-            <Download className="h-3 w-3" /> Tải .zip
-          </button>
+            <div className="flex items-center gap-2">
+              {isClean ? <Sparkles className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+              <span>
+                {isClean
+                  ? t('Không thấy lỗi nào', 'No problems found')
+                  : t(`${errorCount} lỗi · ${issues.length - errorCount} cảnh báo`, `${errorCount} errors · ${issues.length - errorCount} warnings`)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => downloadZip(`${sanitizeSlug(meta.id, 'vi_du')}.zip`, bundle.files, bundle.binaryAssets)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-ink px-2.5 py-1 text-[11px] font-semibold text-paper hover:bg-ink/85"
+            >
+              <Download className="h-3 w-3" /> {t('Tải .zip', 'Download .zip')}
+            </button>
+          </div>
+          <IssueList issues={issues} />
         </div>
 
-        {/* Upgrade Stages Table */}
         <div className="studio-card">
-          <h3 className="mb-2 text-sm font-bold text-ink">Bảng Giai Đoạn Nâng Bậc ({stages.length})</h3>
+          <h3 className="mb-2 text-sm font-bold text-ink">
+            {t('Các giai đoạn', 'Stages')} ({stages.length})
+          </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border-warm text-[11px] text-ink-muted">
-                  <th className="py-1.5 pr-2">Phẩm</th>
-                  <th className="py-1.5 pr-2">Realm</th>
-                  <th className="py-1.5 pr-2">Giá</th>
-                  <th className="py-1.5 pr-2">Uy Lực</th>
-                  <th className="py-1.5">Fee</th>
+                  <th className="py-1.5 pr-2">{t('Bậc', 'Grade')}</th>
+                  <th className="py-1.5 pr-2">{t('Cảnh giới', 'Realm')}</th>
+                  <th className="py-1.5 pr-2">{t('Giá', 'Price')}</th>
+                  <th className="py-1.5 pr-2">{t('Uy lực', 'Power')}</th>
+                  <th className="py-1.5 pr-2">Fee</th>
+                  <th className="py-1.5">{t('Nội tại', 'Passives')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-warm/50 font-mono text-[11px]">
                 {stages.map((st) => (
                   <tr key={st.fullId}>
-                    <td className="py-1.5 pr-2 font-sans font-medium">{st.gradeLabel}</td>
+                    <td className="py-1.5 pr-2 font-sans font-medium">
+                      {st.grade} · {gradeName(st.grade)}
+                    </td>
                     <td className="py-1.5 pr-2">{st.realm}</td>
                     <td className="py-1.5 pr-2">{st.price}</td>
                     <td className="py-1.5 pr-2">{st.skillPower ?? '—'}</td>
-                    <td className="py-1.5">{st.fee ?? '—'}</td>
+                    <td className="py-1.5 pr-2">{st.fee ?? '—'}</td>
+                    <td className="py-1.5">
+                      {[...Object.entries(st.passives), ...Object.entries(st.stats)]
+                        .map(([key, value]) => `${key} ${value}`)
+                        .join(', ') || '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -965,12 +1028,11 @@ export function ForgeWorkspace() {
           </div>
         </div>
 
-        {/* Live YAML/JS Explorer */}
         <div className="studio-card flex flex-col">
           <div className="mb-2 flex items-center justify-between">
             <h3 className="flex items-center gap-1.5 text-sm font-bold text-ink">
               <FileCode className="h-4 w-4 text-vermilion" />
-              Xem Trước File Sinh Ra ({filePaths.length})
+              {t('File sẽ xuất', 'Files to export')} ({filePaths.length})
             </h3>
             <button
               type="button"
@@ -978,11 +1040,11 @@ export function ForgeWorkspace() {
               className="inline-flex items-center gap-1 rounded border border-border-warm bg-paper px-2 py-1 text-[11px] font-semibold text-ink-muted hover:text-ink"
             >
               {copied ? <Check className="h-3 w-3 text-jade" /> : <Copy className="h-3 w-3" />}
-              {copied ? 'Đã chép' : 'Copy'}
+              {copied ? t('Đã chép', 'Copied') : t('Chép', 'Copy')}
             </button>
           </div>
 
-          <div className="mb-2 flex flex-wrap gap-1">
+          <div className="mb-2 flex max-h-32 flex-wrap gap-1 overflow-auto">
             {filePaths.map((p) => (
               <button
                 key={p}
@@ -1000,7 +1062,7 @@ export function ForgeWorkspace() {
           </div>
 
           <pre className="max-h-[460px] overflow-auto rounded-lg border border-border-warm bg-[#1e1b18] p-3 font-mono text-[11px] leading-relaxed text-[#f1eadc]">
-            {activePreviewText}
+            {bundle.files[activePreviewPath]}
           </pre>
         </div>
       </div>

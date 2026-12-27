@@ -1,5 +1,6 @@
 import * as acorn from 'acorn';
 import type { ValidatorIssue } from '../types';
+import { t } from '../i18n';
 
 interface AstNode {
   type: string;
@@ -25,175 +26,226 @@ function walkAst(node: unknown, visitor: (n: AstNode, ancestors: AstNode[]) => v
   }
 }
 
-function isTuTienModsExpression(node: AstNode | undefined): boolean {
+/** Matches `tuTienMods`, `window.tuTienMods`, `(window.tuTienMods ??= [])`, `(window.tuTienMods || …)` and aliases of them. */
+function isTuTienModsExpression(node: AstNode | undefined, aliases: Set<string>): boolean {
   if (!node) return false;
-  if (node.type === 'Identifier' && node.name === 'tuTienMods') return true;
-  if (node.type === 'MemberExpression') {
-    const prop = node.property as AstNode | undefined;
-    if (prop && prop.type === 'Identifier' && prop.name === 'tuTienMods') return true;
+  switch (node.type) {
+    case 'Identifier':
+      return node.name === 'tuTienMods' || aliases.has(String(node.name));
+    case 'MemberExpression': {
+      const prop = node.property as AstNode | undefined;
+      return prop?.name === 'tuTienMods' || prop?.value === 'tuTienMods';
+    }
+    case 'AssignmentExpression':
+    case 'LogicalExpression':
+      return isTuTienModsExpression(node.left as AstNode | undefined, aliases);
+    case 'ParenthesizedExpression':
+      return isTuTienModsExpression(node.expression as AstNode | undefined, aliases);
+    default:
+      return false;
   }
-  if (node.type === 'AssignmentExpression') {
-    return isTuTienModsExpression(node.left as AstNode | undefined);
-  }
-  if (node.type === 'ParenthesizedExpression') {
-    return isTuTienModsExpression(node.expression as AstNode | undefined);
-  }
-  return false;
 }
 
-function extractModIdFromObject(objNode: AstNode | undefined): string | null {
-  if (!objNode || objNode.type !== 'ObjectExpression') return null;
-  const props = objNode.properties as AstNode[] | undefined;
-  if (!Array.isArray(props)) return null;
-  for (const prop of props) {
-    if (prop.type !== 'Property') continue;
-    const key = prop.key as AstNode | undefined;
-    const val = prop.value as AstNode | undefined;
-    const keyName =
-      key?.type === 'Identifier'
-        ? String(key.name)
-        : key?.type === 'Literal'
-          ? String(key.value)
-          : '';
-    if (keyName === 'id' && val?.type === 'Literal' && typeof val.value === 'string') {
-      return val.value;
-    }
+function readString(node: AstNode | undefined, variables: Map<string, AstNode>, depth = 0): string | null {
+  if (!node || depth > 5) return null;
+  if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : null;
+  if (node.type === 'TemplateLiteral') {
+    const quasis = node.quasis as Array<{ value: { cooked: string } }>;
+    return quasis.length === 1 ? quasis[0].value.cooked : null;
   }
+  if (node.type === 'Identifier') return readString(variables.get(String(node.name)), variables, depth + 1);
   return null;
+}
+
+interface RegisteredMod {
+  /** null when the id is computed at run time. */
+  id: string | null;
+  /** Source position of the id when it is written as a plain string. */
+  literal: { start: number; end: number } | null;
+}
+
+function readRegisteredMod(arg: AstNode | undefined, variables: Map<string, AstNode>): RegisteredMod {
+  const obj = arg?.type === 'Identifier' ? variables.get(String(arg.name)) : arg;
+  if (obj?.type !== 'ObjectExpression') return { id: null, literal: null };
+  for (const prop of obj.properties as AstNode[]) {
+    if (prop.type !== 'Property') continue;
+    const key = prop.key as AstNode;
+    if (key.name !== 'id' && key.value !== 'id') continue;
+    let value = prop.value as AstNode;
+    if (value.type === 'Identifier' && variables.get(String(value.name))?.type === 'Literal') {
+      value = variables.get(String(value.name))!;
+    }
+    return {
+      id: readString(value, variables),
+      literal: value.type === 'Literal' ? { start: Number(value.start), end: Number(value.end) } : null,
+    };
+  }
+  return { id: null, literal: null };
 }
 
 export interface MainJsInspection {
   syntaxValid: boolean;
   pushesToTuTienMods: boolean;
   registeredIds: string[];
+  /** True when at least one mod is registered with an id that only exists at run time. */
+  hasComputedId: boolean;
+  idLiterals: Array<{ id: string; start: number; end: number }>;
+  /** True when the script adds content itself, so YAML files are not the full list of ids. */
+  addsContent: boolean;
   issues: ValidatorIssue[];
 }
 
-export function inspectMainJsAst(code: string, expectedModId: string): MainJsInspection {
+/** Calls the game accepts only while a mod boots. `addAction` also works in `ready`. */
+const BOOT_ONLY_CALLS = new Set(['addContent', 'patchContent', 'setBalance', 'modify']);
+
+export function inspectMainJsAst(code: string, expectedModId: string, file = 'main.js'): MainJsInspection {
   const issues: ValidatorIssue[] = [];
+  const failed: MainJsInspection = {
+    syntaxValid: false,
+    pushesToTuTienMods: false,
+    registeredIds: [],
+    hasComputedId: false,
+    idLiterals: [],
+    addsContent: false,
+    issues,
+  };
   if (!code.trim()) {
     issues.push({
       id: 'mainjs_empty',
       severity: 'error',
-      file: 'main.js',
+      file,
       code: 'MAIN_JS_EMPTY',
-      message: `main.js trống — không đẩy mod nào vào tuTienMods (id "${expectedModId}").`,
-      fixHint: 'Tự động tạo main.js đẩy đối tượng mod hợp lệ vào window.tuTienMods.',
+      message: t(
+        `${file} trống, không đẩy mod nào vào tuTienMods (id "${expectedModId}").`,
+        `${file} is empty and pushes no mod into tuTienMods (id "${expectedModId}").`,
+      ),
     });
-    return { syntaxValid: false, pushesToTuTienMods: false, registeredIds: [], issues };
+    return failed;
   }
 
   let ast: AstNode;
   try {
-    ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'script' }) as unknown as AstNode;
-  } catch {
+    ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'module' }) as unknown as AstNode;
+  } catch (moduleError) {
     try {
-      ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'module' }) as unknown as AstNode;
-    } catch (err) {
+      ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'script' }) as unknown as AstNode;
+    } catch {
       issues.push({
         id: 'mainjs_syntax',
         severity: 'error',
-        file: 'main.js',
+        file,
         code: 'MAIN_JS_SYNTAX',
-        message: `Lỗi cú pháp JavaScript trong main.js: ${(err as Error).message}`,
-        fixHint: 'Tạo lại khung main.js chuẩn Vạn Kiếp Tu Tiên.',
+        message: t(
+          `Lỗi cú pháp JavaScript trong ${file}: ${(moduleError as Error).message}`,
+          `JavaScript syntax error in ${file}: ${(moduleError as Error).message}`,
+        ),
       });
-      return { syntaxValid: false, pushesToTuTienMods: false, registeredIds: [], issues };
+      return failed;
     }
   }
 
-  let pushesToTuTienMods = false;
-  const registeredIds: string[] = [];
-  const bootOnlyCalls = new Set(['addContent', 'patchContent', 'setBalance', 'modify', 'addAction']);
+  const variables = new Map<string, AstNode>();
+  const aliases = new Set<string>();
+  walkAst(ast, (node) => {
+    if (node.type !== 'VariableDeclarator') return;
+    const target = node.id as AstNode;
+    const init = node.init as AstNode | null;
+    if (target.type !== 'Identifier' || !init) return;
+    if (isTuTienModsExpression(init, aliases)) aliases.add(String(target.name));
+    else if (!variables.has(String(target.name))) variables.set(String(target.name), init);
+  });
+
+  const mods: RegisteredMod[] = [];
+  let pushes = false;
+  let addsContent = false;
 
   walkAst(ast, (node, ancestors) => {
-    // 1. Detect (window.tuTienMods = ...).push({ id: ... })
     if (node.type === 'CallExpression') {
       const callee = node.callee as AstNode | undefined;
-      if (callee?.type === 'MemberExpression') {
-        const prop = callee.property as AstNode | undefined;
-        const obj = callee.object as AstNode | undefined;
-        if (prop?.type === 'Identifier' && prop.name === 'push' && isTuTienModsExpression(obj)) {
-          pushesToTuTienMods = true;
-          const args = (node.arguments as AstNode[]) || [];
-          for (const arg of args) {
-            const foundId = extractModIdFromObject(arg);
-            if (foundId) registeredIds.push(foundId);
-          }
-        }
-
-        // 2. Detect boot-only calls placed inside ready()
-        if (prop?.type === 'Identifier' && bootOnlyCalls.has(String(prop.name))) {
-          const insideReady = ancestors.some((anc) => {
-            if (anc.type !== 'Property') return false;
-            const k = anc.key as AstNode | undefined;
-            return k?.type === 'Identifier' && k.name === 'ready';
+      const prop = callee?.type === 'MemberExpression' ? (callee.property as AstNode) : undefined;
+      const name = prop?.type === 'Identifier' ? String(prop.name) : '';
+      if (name === 'push' && isTuTienModsExpression(callee!.object as AstNode, aliases)) {
+        pushes = true;
+        for (const arg of (node.arguments as AstNode[]) || []) mods.push(readRegisteredMod(arg, variables));
+      }
+      if (name === 'addContent' || name === 'addTranslation') addsContent = true;
+      if (BOOT_ONLY_CALLS.has(name)) {
+        const insideReady = ancestors.some((anc) => anc.type === 'Property' && (anc.key as AstNode)?.name === 'ready');
+        if (insideReady) {
+          issues.push({
+            id: `mainjs_ready_${name}`,
+            severity: 'warning',
+            file,
+            code: 'BOOT_API_IN_READY',
+            message: t(
+              `mod.${name}() nằm trong ready(); game chỉ nhận lời gọi này trong boot().`,
+              `mod.${name}() is called in ready(); the game only accepts it in boot().`,
+            ),
           });
-          if (insideReady) {
-            issues.push({
-              id: `mainjs_ready_${prop.name}`,
-              severity: 'warning',
-              file: 'main.js',
-              code: 'BOOT_API_IN_READY',
-              message: `Phát hiện mod.${String(prop.name)}() nằm trong ready() — quy tắc game yêu cầu đặt trong boot().`,
-              fixHint: 'Di chuyển các lời gọi đăng ký nội dung/action sang boot(tt, mod).',
-            });
-          }
         }
       }
     }
 
-    // 3. Warn against mutating tt.state() directly
     if (node.type === 'AssignmentExpression') {
-      const left = node.left as AstNode | undefined;
       let mutatesState = false;
-      walkAst(left, (sub) => {
-        if (sub.type === 'CallExpression') {
-          const c = sub.callee as AstNode | undefined;
-          if (
-            c?.type === 'MemberExpression' &&
-            (c.property as AstNode | undefined)?.name === 'state'
-          ) {
-            mutatesState = true;
-          }
-        }
+      walkAst(node.left, (sub) => {
+        const callee = sub.type === 'CallExpression' ? (sub.callee as AstNode) : undefined;
+        if (callee?.type === 'MemberExpression' && (callee.property as AstNode)?.name === 'state') mutatesState = true;
       });
       if (mutatesState) {
         issues.push({
           id: 'mainjs_state_mutation',
           severity: 'warning',
-          file: 'main.js',
+          file,
           code: 'DIRECT_STATE_MUTATION',
-          message: 'Không nên gán/sửa trực tiếp tt.state(); hãy dùng modAction hoặc tuTien.game.*.',
+          message: t(
+            'Không nên sửa trực tiếp tt.state(); hãy dùng mod action.',
+            'Do not change tt.state() directly; use a mod action.',
+          ),
         });
       }
     }
   });
 
-  if (!pushesToTuTienMods) {
+  const registeredIds = mods.map((m) => m.id).filter((id): id is string => id !== null);
+  const hasComputedId = mods.some((m) => m.id === null);
+
+  if (!pushes) {
     issues.push({
       id: 'mainjs_no_push',
       severity: 'error',
-      file: 'main.js',
+      file,
       code: 'NO_TUTIENMODS_PUSH',
-      message: `main.js không đẩy mod nào vào tuTienMods (id "${expectedModId}").`,
-      fixHint: 'Chuyển sang (window.tuTienMods = window.tuTienMods || []).push({ id, boot, ready }).',
+      message: t(
+        `${file} không đẩy mod nào vào tuTienMods (id "${expectedModId}").`,
+        `${file} pushes no mod into tuTienMods (id "${expectedModId}").`,
+      ),
     });
   } else if (expectedModId && !registeredIds.includes(expectedModId)) {
     issues.push({
       id: 'mainjs_id_mismatch',
-      severity: 'error',
-      file: 'main.js',
-      code: 'MOD_ID_MISMATCH',
-      message: `ID đăng ký trong main.js (${registeredIds.join(', ') || 'không rõ'}) không khớp mod.yaml ("${expectedModId}").`,
-      fixHint: `Đồng bộ id: '${expectedModId}' trong main.js.`,
+      severity: hasComputedId ? 'info' : 'error',
+      file,
+      code: hasComputedId ? 'MOD_ID_COMPUTED' : 'MOD_ID_MISMATCH',
+      message: hasComputedId
+        ? t(
+            `Không đọc được id mod trong ${file} vì nó được tính lúc chạy. Id này phải là "${expectedModId}".`,
+            `The mod id in ${file} is computed at run time and cannot be read here. It must be "${expectedModId}".`,
+          )
+        : t(
+            `Id trong ${file} (${registeredIds.join(', ')}) khác id của mod.yaml ("${expectedModId}").`,
+            `The id in ${file} (${registeredIds.join(', ')}) differs from the one in mod.yaml ("${expectedModId}").`,
+          ),
     });
   }
 
   return {
     syntaxValid: true,
-    pushesToTuTienMods,
+    pushesToTuTienMods: pushes,
     registeredIds,
+    hasComputedId,
+    idLiterals: mods.filter((m) => m.id !== null && m.literal).map((m) => ({ id: m.id!, ...m.literal! })),
+    addsContent,
     issues,
   };
 }

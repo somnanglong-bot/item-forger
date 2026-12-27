@@ -1,387 +1,451 @@
 import yaml from 'js-yaml';
 import JSZip from 'jszip';
-import type { ImportedModItem, ItemDraft, ModMeta, SetDraft } from '../types';
+import type {
+  CarriedPackage,
+  ImportedModItem,
+  ItemDraft,
+  ModMeta,
+  SetDraft,
+  ValidatorIssue,
+} from '../types';
+import { t } from '../i18n';
 import {
   PASSIVE_SPECS,
   TESTED_STAT_SPECS,
+  type StageRow,
+  assignSlugs,
   computeUpgradeStages,
-  getGradeInfo,
+  extraEffects,
   roundNum,
   sanitizeSlug,
 } from '../rules/gameRules';
+import { buildUpgradeCosts, buildUpgradeLines, generateMainJs } from './mainJs';
+
+export { generateMainJs };
+
+type Entry = Record<string, unknown>;
 
 export interface GeneratedModBundle {
   files: Record<string, string>;
   binaryAssets: Record<string, Uint8Array>;
   itemIds: string[];
   setId: string | null;
+  /** Problems of the drafts themselves, which the exported files no longer show. */
+  issues: ValidatorIssue[];
+}
+
+export const dumpYaml = (value: unknown) => yaml.dump(value, { lineWidth: 120, noRefs: true });
+
+export function base64ToBytes(base64: string): Uint8Array {
+  const raw = atob(base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let raw = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) raw += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(raw);
 }
 
 function dataUrlToBytes(dataUrl: string): Uint8Array | null {
-  const parts = dataUrl.split(',');
-  if (parts.length < 2) return null;
-  const raw = atob(parts[1]);
-  const arr = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) {
-    arr[i] = raw.charCodeAt(i);
-  }
-  return arr;
+  const base64 = dataUrl.split(',')[1];
+  return base64 ? base64ToBytes(base64) : null;
 }
 
-function parseMoreKeys(rawYaml: string): Record<string, unknown> {
-  if (!rawYaml.trim()) return {};
+export function parseMoreKeys(rawYaml: string): { keys: Entry; error: string | null } {
+  if (!rawYaml.trim()) return { keys: {}, error: null };
   try {
     const parsed = yaml.load(rawYaml);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Ignored during live preview; surfaced by validator
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { keys: parsed as Entry, error: null };
+    return { keys: {}, error: t('cần dạng "khóa: giá trị".', 'expected "key: value" lines.') };
+  } catch (err) {
+    return { keys: {}, error: (err as Error).message.split('\n')[0] };
   }
-  return {};
 }
 
-export function buildItemYamlEntries(
-  meta: ModMeta,
-  item: ItemDraft,
-): Array<{
-  filename: string;
-  i18nFilename: string;
-  entries: Record<string, unknown>[];
-  i18nMap: Record<string, Record<string, string>>;
-  itemId: string;
+/** Reads `item.id: count` lines. */
+export function parseMaterials(text: string): Array<{ id: string; number: number }> {
+  return text
+    .split(/\r?\n|,/)
+    .map((line) => line.trim().match(/^([a-z_]+\.[a-z0-9_]+)\s*(?:[:x×\s]\s*(\d+))?$/i))
+    .filter((m): m is RegExpMatchArray => m !== null)
+    .map((m) => ({ id: m[1], number: Math.max(1, Number(m[2] ?? 1)) }));
+}
+
+const asObject = (value: unknown): Entry =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Entry) : {};
+
+function put(entry: Entry, key: string, value: unknown): void {
+  if (value === undefined) delete entry[key];
+  else entry[key] = value;
+}
+
+function buildPassives(stage: StageRow, source: Entry): Entry | undefined {
+  const passives: Entry = { ...source };
+  for (const { key } of PASSIVE_SPECS) put(passives, key, stage.passives[key]);
+  const stats: Entry = { ...asObject(source.tested_stat) };
+  for (const { key } of TESTED_STAT_SPECS) put(stats, key, stage.stats[key]);
+  put(passives, 'tested_stat', Object.keys(stats).length > 0 ? stats : undefined);
+  return Object.keys(passives).length > 0 ? passives : undefined;
+}
+
+function buildSkill(item: ItemDraft, stage: StageRow, source: Entry): Entry {
+  const { skill } = item;
+  const out: Entry = {
+    ...source,
+    name: skill.name.trim(),
+    skill_type: Array.isArray(source.skill_type) && source.skill_type[0] === skill.skill_type ? source.skill_type : skill.skill_type,
+    skill_power: stage.skillPower,
+    fee: stage.fee,
+    cooldown: Math.max(0, Math.round(skill.cooldown || 0)),
+  };
+  // An imported skill may rely on the game's defaults; do not write what the author left out.
+  const imported = item.sourceEntry?.skills !== undefined;
+  for (const key of ['fee', 'cooldown']) if (imported && source[key] === undefined && !out[key]) delete out[key];
+  const burn = Number(skill.burn);
+  put(out, 'burn', skill.burn.trim() !== '' && Number.isFinite(burn) && burn > 0 ? burn : undefined);
+  put(out, 'scope', skill.scope || undefined);
+
+  const more = extraEffects(item);
+  const sourceEffect = asObject(Array.isArray(source.effects) ? source.effects[0] : source.effects);
+  if (skill.effectKind) {
+    const effect: Entry = {
+      ...(sourceEffect.kind === skill.effectKind ? sourceEffect : {}),
+      kind: skill.effectKind,
+      turns: Math.max(1, Math.round(skill.effectTurns || 1)),
+      ratio: roundNum(skill.effectRatio, 3),
+      chance: roundNum(Math.min(1, Math.max(0, skill.effectChance)), 3),
+    };
+    if (sourceEffect.kind === skill.effectKind && sourceEffect.ratio === undefined && !skill.effectRatio) {
+      delete effect.ratio;
+    }
+    if (skill.effectKind === 'detonate') {
+      const kinds = Array.isArray(effect.kinds) ? effect.kinds : [];
+      if (kinds[0] !== skill.detonateStatus) effect.kinds = [skill.detonateStatus];
+    }
+    out.effects = [effect, ...more];
+  } else {
+    put(out, 'effects', more.length > 0 ? more : undefined);
+  }
+  return out;
+}
+
+export interface BuiltStage {
   slugWithStage: string;
-}> {
+  itemId: string;
+  entry: Entry;
+  recipe: Entry | null;
+  i18n: Record<string, Entry>;
+}
+
+export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug): BuiltStage[] {
   const safeMod = sanitizeSlug(meta.id, 'vi_du');
-  const safeSlug = sanitizeSlug(item.slug, 'vat_pham');
-  const stages = computeUpgradeStages(safeMod, item);
-  const baseInfo = getGradeInfo(item.grade);
-  const extraKeys = parseMoreKeys(item.moreKeysYaml);
+  const safeSlug = sanitizeSlug(slug, 'vat_pham');
+  const source = item.sourceEntry ?? {};
+  const extraKeys = parseMoreKeys(item.moreKeysYaml).keys;
+  const tags = item.tags.split(',').map((x) => sanitizeSlug(x, '')).filter(Boolean);
+  const baseName = item.name.trim() || safeSlug;
 
-  const parsedTags = item.tags
-    .split(',')
-    .map((t) => sanitizeSlug(t, ''))
-    .filter(Boolean);
-
-  return stages.map((stageRow, idx) => {
-    const stageInfo = getGradeInfo(stageRow.grade);
-    const scaleRatio = item.autoBalance
-      ? stageInfo.passiveScale / baseInfo.passiveScale
-      : Math.pow(item.statMultiplier || 1.15, idx);
-
-    const slugWithStage = `${safeSlug}${stageRow.suffix}`;
-    const fullId = stageRow.fullId;
-    const displayName =
-      idx === 0 ? item.name.trim() || slugWithStage : `${item.name.trim() || slugWithStage} +${idx}`;
-
-    const entry: Record<string, unknown> = {
-      id: fullId,
-      name: displayName,
+  return computeUpgradeStages(safeMod, item, safeSlug).map((stage, idx) => {
+    const name = idx === 0 ? baseName : `${baseName} +${idx}`;
+    const sourceElements = Array.isArray(source.element) ? source.element : [];
+    const entry: Entry = {
+      ...source,
+      id: stage.fullId,
+      name,
       type: item.type,
-      grade_level: stageRow.grade,
-      realm: stageRow.realm,
-      element: [item.element],
-      price: stageRow.price,
+      grade_level: stage.grade,
+      realm: stage.realm,
+      element: sourceElements[0] === item.element ? sourceElements : [item.element],
+      price: stage.price,
       shape: item.shape.length > 0 ? item.shape : ['X'],
     };
+    put(entry, 'tag', tags.length > 0 ? tags : undefined);
+    put(entry, 'weapon_kind', item.type === 'artifact' && item.weaponKind ? item.weaponKind : undefined);
 
-    if (parsedTags.length > 0) {
-      entry.tag = parsedTags;
-    }
-
-    if (item.type === 'artifact' && item.weaponKind) {
-      entry.weapon_kind = item.weaponKind;
-    }
-
-    if (item.familiarKind) {
-      entry.familiar = {
-        type: item.familiarKind,
-        discount: true,
-      };
+    const sourceFamiliar = asObject(source.familiar);
+    if (!item.familiarKind) delete entry.familiar;
+    else if (sourceFamiliar.type !== item.familiarKind && source.familiar !== item.familiarKind) {
+      entry.familiar = { type: item.familiarKind, discount: true };
     }
 
-    if (stageRow.spiritualPower !== null && stageRow.spiritualPower > 0) {
-      entry.spiritual_power = stageRow.spiritualPower;
-    }
+    put(entry, 'spiritual_power', stage.spiritualPower > 0 ? stage.spiritualPower : undefined);
+    put(entry, 'passives', buildPassives(stage, asObject(source.passives)));
 
-    // Passives + tested_stat
-    const passivesObj: Record<string, unknown> = {};
-    for (const spec of PASSIVE_SPECS) {
-      const baseVal = Number(item.passives[spec.key]);
-      if (Number.isFinite(baseVal) && baseVal > 0) {
-        const scaled = roundNum(baseVal * scaleRatio, 4);
-        const cap = roundNum(spec.grade1Max * stageInfo.passiveScale, 4);
-        passivesObj[spec.key] = item.autoBalance ? Math.min(scaled, cap) : scaled;
-      }
-    }
-
-    const testedObj: Record<string, number> = {};
-    for (const spec of TESTED_STAT_SPECS) {
-      const baseVal = Number(item.testedStats[spec.key]);
-      if (Number.isFinite(baseVal) && baseVal > 0) {
-        testedObj[spec.key] = Math.max(1, Math.round(baseVal * Math.sqrt(scaleRatio)));
-      }
-    }
-    if (Object.keys(testedObj).length > 0) {
-      passivesObj.tested_stat = testedObj;
-    }
-    if (Object.keys(passivesObj).length > 0) {
-      entry.passives = passivesObj;
-    }
-
-    // Battle skill
-    const hasSkill = item.skill.name.trim().length > 0;
+    const hasSkill = stage.skillPower !== null;
     if (hasSkill) {
-      const skillObj: Record<string, unknown> = {
-        name: item.skill.name.trim(),
-        skill_type: item.skill.skill_type,
-        skill_power: stageRow.skillPower ?? item.skill.skill_power,
-        fee: stageRow.fee ?? item.skill.fee,
-        cooldown: Math.max(0, Math.round(item.skill.cooldown || 0)),
-      };
-
-      const burnNum = Number(item.skill.burn);
-      if (item.skill.burn.trim() !== '' && Number.isFinite(burnNum) && burnNum > 0) {
-        skillObj.burn = burnNum;
-      }
-      if (item.skill.scope) {
-        skillObj.scope = item.skill.scope;
-      }
-      if (item.skill.effectKind) {
-        const eff: Record<string, unknown> = {
-          kind: item.skill.effectKind,
-          turns: Math.max(1, Math.round(item.skill.effectTurns || 1)),
-          ratio: roundNum(item.skill.effectRatio || 0.3, 3),
-          chance: roundNum(Math.min(1, Math.max(0, item.skill.effectChance || 1)), 3),
-        };
-        if (item.skill.effectKind === 'detonate') {
-          eff.kinds = [item.skill.detonateStatus || 'bleed'];
-        }
-        skillObj.effects = [eff];
-      }
-      entry.skills = skillObj;
+      const list = Array.isArray(source.skills) ? source.skills : null;
+      const built = buildSkill(item, stage, asObject(list ? list[0] : source.skills));
+      entry.skills = list ? [built, ...list.slice(1)] : built;
+    } else {
+      delete entry.skills;
+    }
+    if (item.hint.trim() || typeof source.hint === 'string') put(entry, 'hint', item.hint.trim() || undefined);
+    // A description written as a list of lines is not shown in the form and stays as it is.
+    if (item.description.trim() || typeof source.description === 'string') {
+      put(entry, 'description', item.description.trim() || undefined);
     }
 
-    if (item.hint.trim()) {
-      entry.hint = item.hint.trim();
-    }
-    if (item.description.trim()) {
-      entry.description = item.description.trim();
-    }
+    // Advanced keys never replace what the form writes.
+    for (const [key, value] of Object.entries(extraKeys)) if (!(key in entry)) entry[key] = value;
 
-    // Merge user's advanced top-level YAML keys without overwriting form-owned keys
-    for (const [k, v] of Object.entries(extraKeys)) {
-      if (!(k in entry)) {
-        entry[k] = v;
-      }
-    }
+    const translated: Entry = { ...(item.sourceI18n ?? {}), name };
+    if (typeof entry.description === 'string') translated.description = entry.description;
+    if (typeof entry.hint === 'string') translated.hint = entry.hint;
+    const skillNameKey = Array.isArray(entry.skills) ? 'skills.0.name' : 'skills.name';
+    delete translated['skills.name'];
+    delete translated['skills.0.name'];
+    if (hasSkill) translated[skillNameKey] = item.skill.name.trim();
+    const i18n: Record<string, Entry> = { [stage.fullId]: translated };
 
-    const entries: Record<string, unknown>[] = [entry];
-
-    if (item.includeRecipe && idx === 0) {
-      entries.push({
+    let recipe: Entry | null = null;
+    const materials = parseMaterials(item.recipeMaterials ?? '');
+    if (item.includeRecipe && idx === 0 && item.type === 'artifact' && materials.length > 0) {
+      recipe = {
         id: `dp.${safeMod}_${safeSlug}`,
-        name: `Đồ Phổ ${displayName}`,
-        profession: item.type === 'artifact' ? 'forging' : 'talisman_making',
-        produces: fullId,
-        spirit_stones: Math.max(20, Math.round(stageRow.price * 0.6)),
-        description: `Bí phương luyện chế ${displayName}.`,
-      });
-    }
-
-    // Flat i18n map keyed directly by entry id (NEVER wrapped in `items:`)
-    const i18nEntry: Record<string, string> = {
-      name: displayName,
-    };
-    if (item.description.trim()) {
-      i18nEntry.description = item.description.trim();
-    }
-    if (item.hint.trim()) {
-      i18nEntry.hint = item.hint.trim();
-    }
-    if (hasSkill) {
-      i18nEntry['skills.name'] = item.skill.name.trim();
-    }
-
-    const i18nMap: Record<string, Record<string, string>> = {
-      [fullId]: i18nEntry,
-    };
-
-    if (item.includeRecipe && idx === 0) {
-      i18nMap[`dp.${safeMod}_${safeSlug}`] = {
-        name: `Đồ Phổ ${displayName}`,
-        description: `Bí phương luyện chế ${displayName}.`,
+        name: `Đồ Phổ ${name}`,
+        profession: 'forging',
+        produces: stage.fullId,
+        main_materials: materials,
+        spirit_stones: Math.max(1, Math.round(stage.price * 0.6)),
+        description: `Bí phương luyện chế ${name}.`,
       };
+      i18n[String(recipe.id)] = { name: recipe.name, description: recipe.description };
     }
-
-    return {
-      filename: `content/items/${slugWithStage}.yaml`,
-      i18nFilename: `i18n/vi/items/${slugWithStage}.yaml`,
-      entries,
-      i18nMap,
-      itemId: fullId,
-      slugWithStage,
-    };
+    return { slugWithStage: `${safeSlug}${stage.suffix}`, itemId: stage.fullId, entry, recipe, i18n };
   });
 }
 
-export function buildSetFiles(
-  meta: ModMeta,
-  setDraft: SetDraft,
-  allItemsLookup: Map<string, { grade: number; name: string }>,
-): {
+// ---------------------------------------------------------------------------
+// Sets
+// ---------------------------------------------------------------------------
+
+export interface SetCandidate {
+  /** Stable reference stored in the set draft. */
+  ref: string;
+  /** Id the item has in the exported mod. */
+  fullId: string;
+  name: string;
+  grade: number;
+  /** Zip name for imported items, null for items of the forge. */
+  source: string | null;
+}
+
+export const importedRef = (imp: ImportedModItem) => `imp:${imp.fullId}`;
+
+/** New id of an imported item: the game drops content whose id does not start with this mod's id. */
+export function importedTargetIds(meta: ModMeta, items: ItemDraft[], imported: ImportedModItem[]): Map<string, string> {
+  const safeMod = sanitizeSlug(meta.id, 'vi_du');
+  const { slugs } = assignSlugs(items);
+  const taken = new Set(
+    items.flatMap((item) => computeUpgradeStages(safeMod, item, slugs.get(item.uid)).map((s) => s.fullId)),
+  );
+  const result = new Map<string, string>();
+  for (const imp of imported) {
+    const rest = imp.fullId.replace(/^item\./, '');
+    const own = rest.startsWith(`${imp.sourceModId}_`) ? rest.slice(imp.sourceModId.length + 1) : rest;
+    const base = `item.${safeMod}_${sanitizeSlug(own, 'vat_pham')}`;
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}_${n}`;
+    taken.add(id);
+    result.set(imp.fullId, id);
+  }
+  return result;
+}
+
+export function listSetCandidates(meta: ModMeta, items: ItemDraft[], imported: ImportedModItem[]): SetCandidate[] {
+  const { slugs } = assignSlugs(items);
+  const list: SetCandidate[] = [];
+  for (const item of items) {
+    computeUpgradeStages(meta.id, item, slugs.get(item.uid)).forEach((stage, idx) => {
+      list.push({
+        ref: `${item.uid}#${idx}`,
+        fullId: stage.fullId,
+        name: idx === 0 ? item.name : `${item.name} +${idx}`,
+        grade: stage.grade,
+        source: null,
+      });
+    });
+  }
+  const targets = importedTargetIds(meta, items, imported);
+  for (const imp of imported) {
+    list.push({
+      ref: importedRef(imp),
+      fullId: targets.get(imp.fullId)!,
+      name: imp.name,
+      grade: imp.grade,
+      source: imp.sourceZipName,
+    });
+  }
+  return list;
+}
+
+/** Selected items that still exist, in selection order. Drafts of older versions stored plain item ids. */
+export function resolveSetMembers(setDraft: SetDraft, candidates: SetCandidate[]): SetCandidate[] {
+  const found = setDraft.selectedItemIds
+    .map((ref) => candidates.find((c) => c.ref === ref || c.fullId === ref))
+    .filter((c): c is SetCandidate => c !== undefined);
+  return [...new Set(found)];
+}
+
+export interface BuiltSet {
   setFullId: string;
   contentPath: string;
   contentYaml: string;
   i18nPath: string;
   i18nYaml: string;
+  memberIds: string[];
   effectiveTwoPieceStat: string;
   effectiveTwoPieceValue: number;
   droppedGrade8Ids: string[];
-} | null {
+}
+
+/** max_hp used when a character stat costs too much for the set. */
+export const FALLBACK_SET_HP = 0.01;
+
+export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCandidate[]): BuiltSet | null {
   const safeMod = sanitizeSlug(meta.id, 'vi_du');
   const safeSetSlug = sanitizeSlug(setDraft.setId, 'bo_trang_bi');
-  const droppedGrade8Ids: string[] = [];
+  const droppedGrade8Ids = members.filter((m) => m.grade >= 8).map((m) => m.fullId);
+  const valid = members.filter((m) => m.grade < 8).slice(0, 5);
+  if (valid.length < 2) return null;
 
-  const validIds = setDraft.selectedItemIds.filter((id) => {
-    const info = allItemsLookup.get(id);
-    if (info && info.grade >= 8) {
-      droppedGrade8Ids.push(id);
-      return false;
+  const minGrade = Math.min(...valid.map((m) => m.grade));
+  const useFallback = minGrade <= 1 && setDraft.twoPieceStat !== 'max_hp';
+  const stat = useFallback ? 'max_hp' : setDraft.twoPieceStat;
+  const value = useFallback
+    ? setDraft.twoPieceValue > 0 ? FALLBACK_SET_HP : 0
+    : stat === 'max_hp'
+      ? roundNum(setDraft.twoPieceValue, 4)
+      : Math.round(setDraft.twoPieceValue);
+
+  // The game wants every step from 2 to the full set, so all tiers are written even when small.
+  const tiers: Record<number, Entry> = {};
+  for (let n = 2; n <= valid.length; n++) tiers[n] = {};
+  if (value > 0) tiers[2].passives = stat === 'max_hp' ? { max_hp: value } : { tested_stat: { [stat]: value } };
+  const middleHp = roundNum(setDraft.middleTierHp || 0, 4);
+  for (let n = 3; n < valid.length; n++) if (middleHp > 0) tiers[n].passives = { max_hp: middleHp };
+
+  if (setDraft.comboSkillName.trim()) {
+    const combo: Entry = {
+      name: setDraft.comboSkillName.trim(),
+      skill_type: 'attack',
+      skill_power: roundNum(setDraft.comboSkillPower, 2),
+      fee: 0,
+      cooldown: 0,
+    };
+    if (setDraft.comboEffectKind) {
+      combo.effects = [
+        {
+          kind: setDraft.comboEffectKind,
+          turns: Math.max(1, Math.round(setDraft.comboEffectTurns || 1)),
+          ratio: roundNum(setDraft.comboEffectRatio, 3),
+          chance: roundNum(Math.min(1, Math.max(0, setDraft.comboEffectChance)), 3),
+        },
+      ];
     }
-    return true;
-  });
-
-  if (validIds.length < 2) return null;
-
-  const minGrade = Math.min(
-    ...validIds.map((id) => allItemsLookup.get(id)?.grade ?? 1),
-  );
-
-  // Game rule: Grade 1 tested_stat bonus is too costly -> use max_hp instead
-  const forceMaxHp = minGrade <= 1 && setDraft.twoPieceStat !== 'max_hp';
-  const effectiveTwoPieceStat = forceMaxHp ? 'max_hp' : setDraft.twoPieceStat;
-  const effectiveTwoPieceValue = forceMaxHp
-    ? Math.min(0.04, Math.max(0.01, setDraft.twoPieceValue > 0.2 ? 0.015 : setDraft.twoPieceValue))
-    : setDraft.twoPieceValue;
-
-  const setFullId = `bo.${safeMod}_${safeSetSlug}`;
-  const setName = setDraft.name.trim() || 'Bộ Pháp Khí';
-  const clampedPower = roundNum(Math.min(0.88, Math.max(0.69, setDraft.comboSkillPower || 0.7)), 2);
-  const clampedStacks = Math.min(4, Math.max(2, Math.round(setDraft.momentumStacks || 3)));
-
-  const tier2Passives: Record<string, unknown> =
-    effectiveTwoPieceStat === 'max_hp'
-      ? { max_hp: roundNum(effectiveTwoPieceValue, 4) }
-      : { tested_stat: { [effectiveTwoPieceStat]: Math.max(1, Math.round(effectiveTwoPieceValue)) } };
-
-  const comboSkill: Record<string, unknown> = {
-    name: setDraft.comboSkillName.trim() || 'Hợp Kích Tuyệt Kỹ',
-    skill_type: 'attack',
-    skill_power: clampedPower,
-    fee: 0,
-    cooldown: 0,
-  };
-
-  if (setDraft.comboEffectKind) {
-    comboSkill.effects = [
-      {
-        kind: setDraft.comboEffectKind,
-        turns: Math.max(1, Math.round(setDraft.comboEffectTurns || 2)),
-        ratio: roundNum(setDraft.comboEffectRatio || 0.25, 3),
-        chance: roundNum(Math.min(1, Math.max(0, setDraft.comboEffectChance || 0.6)), 3),
-      },
-    ];
+    tiers[valid.length].skills = combo;
   }
 
-  const setEntry: Record<string, unknown> = {
+  const setFullId = `bo.${safeMod}_${safeSetSlug}`;
+  const name = setDraft.name.trim() || safeSetSlug;
+  const description = setDraft.description.trim() || `Bộ trang bị ${name}.`;
+  const entry: Entry = {
     id: setFullId,
-    name: setName,
-    description: setDraft.description.trim() || `Bộ trang bị ${setName}.`,
-    set_items: validIds.slice(0, 5),
-    momentum_stacks: clampedStacks,
-    set_tiers: {
-      2: {
-        passives: tier2Passives,
-      },
-      [validIds.slice(0, 5).length]: {
-        skills: comboSkill,
-      },
-    },
+    name,
+    description,
+    set_items: valid.map((m) => m.fullId),
+    momentum_stacks: Math.min(4, Math.max(2, Math.round(setDraft.momentumStacks || 3))),
+    set_tiers: tiers,
   };
-
-  const contentYaml = yaml.dump([setEntry], { lineWidth: 120, noRefs: true });
-  const i18nMap: Record<string, Record<string, string>> = {
-    [setFullId]: {
-      name: setName,
-      description: setDraft.description.trim() || `Bộ trang bị ${setName}.`,
-    },
-  };
-  const i18nYaml = yaml.dump(i18nMap, { lineWidth: 120, noRefs: true });
+  const translated: Entry = { name, description };
+  if (tiers[valid.length].skills) translated[`set_tiers.${valid.length}.skills.name`] = setDraft.comboSkillName.trim();
 
   return {
     setFullId,
     contentPath: `content/sets/${safeSetSlug}.yaml`,
-    contentYaml,
+    contentYaml: dumpYaml([entry]),
     i18nPath: `i18n/vi/sets/${safeSetSlug}.yaml`,
-    i18nYaml,
-    effectiveTwoPieceStat,
-    effectiveTwoPieceValue,
+    i18nYaml: dumpYaml({ [setFullId]: translated }),
+    memberIds: valid.map((m) => m.fullId),
+    effectiveTwoPieceStat: stat,
+    effectiveTwoPieceValue: value,
     droppedGrade8Ids,
   };
 }
 
-export function generateMainJs(
-  meta: ModMeta,
-  itemIds: string[],
-  iconMap: Array<{ fullId: string; iconPath: string }>,
-): string {
-  const safeMod = sanitizeSlug(meta.id, 'vi_du');
-  const assetLines = iconMap
-    .map((entry) => `      tt.assets.set('item', '${entry.fullId}', mod.assetUrl('${entry.iconPath}'));`)
-    .join('\n');
+// ---------------------------------------------------------------------------
+// Bundle
+// ---------------------------------------------------------------------------
 
-  const claimLines = itemIds
-    .map((id) => `          h.addItem('${id}', 1);`)
-    .join('\n');
+function freePath(files: Record<string, string>, path: string): string {
+  let candidate = path;
+  for (let n = 2; candidate in files; n++) candidate = path.replace(/\.yaml$/, `_${n}.yaml`);
+  return candidate;
+}
 
-  return `// Auto-generated by Item Forge (Vạn Kiếp Tu Tiên — YAML-First)
-// Chỉ đăng ký lifecycle hooks & nút nhận/test; mọi stat/passive/skill nằm trong content/items/*.yaml
+function draftIssues(items: ItemDraft[], clashes: ItemDraft[], slugs: Map<string, string>): ValidatorIssue[] {
+  const issues: ValidatorIssue[] = [];
+  const add = (item: ItemDraft, severity: ValidatorIssue['severity'], code: string, message: string) =>
+    issues.push({ id: `${code}_${item.uid}`, severity, file: item.name || item.slug, code, message });
 
-(window.tuTienMods = window.tuTienMods || []).push({
-  id: '${safeMod}',
-
-  boot(tt, mod) {
-    // Đăng ký hành động nhận vật phẩm test (an toàn, không sửa trực tiếp tt.state())
-    mod.addAction('claim_all', (ctx, args, h) => {
-      try {
-${claimLines || `          // Chưa có vật phẩm nào`}
-      } catch (err) {
-        console.warn('[${safeMod}] claim_all error:', err);
-      }
-      return 'khong_tick';
-    });
-  },
-
-  ready(tt, mod) {
-    // Đăng ký ảnh icon (nếu có)
-${assetLines || `    // Không có icon tùy chỉnh`}
-
-    // Thêm nút nhận nhanh trong giao diện mod để thử nghiệm
-    if (mod.ui && typeof mod.ui.addDock === 'function') {
-      mod.ui.addDock({
-        id: '${safeMod}_claim',
-        label: 'Nhận ${meta.name.replace(/'/g, "\\'")}',
-        onClick() {
-          if (tt.game && typeof tt.game.modAction === 'function') {
-            tt.game.modAction('${safeMod}', 'claim_all', {});
-          }
-        },
-      });
+  for (const item of clashes) {
+    add(
+      item,
+      'warning',
+      'DUPLICATE_SLUG',
+      t(
+        `Id "${item.slug}" đã có vật phẩm khác dùng, nên món này được xuất với id "${slugs.get(item.uid)}".`,
+        `Another item already uses the id "${item.slug}", so this one is exported as "${slugs.get(item.uid)}".`,
+      ),
+    );
+  }
+  for (const item of items) {
+    const { error } = parseMoreKeys(item.moreKeysYaml);
+    if (error) {
+      add(item, 'error', 'MORE_KEYS_YAML', t(`Ô "More keys" sai YAML nên bị bỏ qua: ${error}`, `"More keys" is not valid YAML and is left out: ${error}`));
     }
-  },
-});
-`;
+    if (item.includeRecipe && item.type !== 'artifact') {
+      add(item, 'warning', 'RECIPE_TYPE', t('Chỉ pháp khí mới có công thức rèn; công thức không được xuất.', 'Only artifacts can be forged, so no recipe is exported.'));
+    } else if (item.includeRecipe && parseMaterials(item.recipeMaterials ?? '').length === 0) {
+      add(item, 'warning', 'RECIPE_MATERIALS', t('Công thức cần ít nhất một nguyên liệu; công thức không được xuất.', 'A recipe needs at least one material, so no recipe is exported.'));
+    }
+  }
+  return issues;
+}
+
+/** Follows a new mod id through the carried files: entry ids, the id in the script and icon names. */
+function renameCarriedMod(carried: CarriedPackage, modId: string): CarriedPackage {
+  const old = carried.sourceModId;
+  if (old === modId) return carried;
+  const inIds = new RegExp(`\\b((?:[a-z_]+\\.)+)${old}_`, 'g');
+  const quoted = new RegExp(`(['"\`])${old}\\1`, 'g');
+  return {
+    ...carried,
+    sourceModId: modId,
+    files: Object.fromEntries(
+      Object.entries(carried.files).map(([path, raw]) => {
+        if (!/\.(ya?ml|csv|m?js)$/i.test(path)) return [path, raw];
+        const text = raw.replace(inIds, `$1${modId}_`);
+        return [path, /js$/i.test(path) ? text.replace(quoted, `$1${modId}$1`) : text];
+      }),
+    ),
+    assets: Object.fromEntries(
+      Object.entries(carried.assets).map(([path, base64]) => [path.replace(`/${old}_`, `/${modId}_`), base64]),
+    ),
+  };
+}
+
+/** Removes translations of items that no longer exist from carried files, keeping everything else. */
+function carriedTranslation(raw: string, removedIds: Set<string>): string | null {
+  const parsed = yaml.load(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return raw;
+  const entries = Object.entries(parsed as Entry);
+  const kept = entries.filter(([id]) => !removedIds.has(id));
+  if (kept.length === entries.length) return raw;
+  return kept.length > 0 ? dumpYaml(Object.fromEntries(kept)) : null;
 }
 
 export function generateModBundle(
@@ -389,145 +453,184 @@ export function generateModBundle(
   items: ItemDraft[],
   setDraft?: SetDraft | null,
   importedItems: ImportedModItem[] = [],
+  carriedPackage: CarriedPackage | null = null,
 ): GeneratedModBundle {
   const safeMod = sanitizeSlug(meta.id, 'vi_du');
+  const carried = carriedPackage && renameCarriedMod(carriedPackage, safeMod);
+  const { slugs, clashes } = assignSlugs(items);
   const files: Record<string, string> = {};
   const binaryAssets: Record<string, Uint8Array> = {};
-  const allItemIds: string[] = [];
-  const iconMap: Array<{ fullId: string; iconPath: string }> = [];
-  const itemLookup = new Map<string, { grade: number; name: string }>();
+  const issues = draftIssues(items, clashes, slugs);
 
-  // 1. mod.yaml
-  const modYamlObj: Record<string, unknown> = {
+  const script = typeof carried?.modYaml.script === 'string' ? carried.modYaml.script : 'main.js';
+  files['mod.yaml'] = dumpYaml({
+    ...(carried?.modYaml ?? {}),
     id: safeMod,
-    name: meta.name.trim() || 'My Item Mod',
+    name: meta.name.trim() || safeMod,
     version: meta.version.trim() || '1.0.0',
     author: meta.author.trim() || 'me',
-    api_version: 1,
+    api_version: carried?.modYaml.api_version ?? 1,
     content_keys: 'en',
-    script: 'main.js',
-  };
-  files['mod.yaml'] = yaml.dump(modYamlObj, { lineWidth: 120, noRefs: true });
+    script,
+  });
 
-  // 2. Items (top-level YAML array per file, flat i18n map per file)
-  const imagePrompts: string[] = [
+  // Files of an imported mod that the forge does not edit
+  for (const [path, base64] of Object.entries(carried?.assets ?? {})) binaryAssets[path] = base64ToBytes(base64);
+  for (const [path, text] of Object.entries(carried?.files ?? {})) files[path] = text;
+
+  const prompts: string[] = [
     `# Icon Prompts — ${meta.name}`,
     '',
-    'Quy chuẩn icon Vạn Kiếp Tu Tiên: nền trong suốt (RGBA), kích thước `128x128`, định dạng `.webp`, dung lượng `<= 70 kB`, phong cách công bút tiên hiệp (Gongbi Xuanhuan).',
+    t(
+      'Icon trong game: nền trong suốt, 128×128, `.webp`, tối đa 70 kB, phong cách công bút.',
+      'Game icons: transparent background, 128×128, `.webp`, at most 70 kB, Gongbi style.',
+    ),
     '',
   ];
 
+  const exported: Array<{ id: string; name: string; price: number }> = [];
   for (const item of items) {
-    const builtStages = buildItemYamlEntries(meta, item);
-    for (const stage of builtStages) {
-      files[stage.filename] = yaml.dump(stage.entries, { lineWidth: 120, noRefs: true });
-      files[stage.i18nFilename] = yaml.dump(stage.i18nMap, { lineWidth: 120, noRefs: true });
-      allItemIds.push(stage.itemId);
-      const firstEntry = stage.entries[0];
-      itemLookup.set(stage.itemId, {
-        grade: Number(firstEntry.grade_level) || 1,
-        name: String(firstEntry.name || stage.itemId),
-      });
-
+    const slug = slugs.get(item.uid)!;
+    for (const stage of buildItemStages(meta, item, slug)) {
+      const path = freePath(files, `content/items/${stage.slugWithStage}.yaml`);
+      files[path] = dumpYaml(stage.recipe ? [stage.entry, stage.recipe] : [stage.entry]);
+      files[freePath(files, path.replace(/^content\//, 'i18n/vi/'))] = dumpYaml(stage.i18n);
+      exported.push({ id: stage.itemId, name: item.name.trim() || slug, price: Number(stage.entry.price) || 0 });
       if (item.icon) {
         const ext = item.icon.mimeType.includes('webp') ? 'webp' : 'png';
-        const iconPath = `img/items/${safeMod}_${stage.slugWithStage}.${ext}`;
         const bytes = dataUrlToBytes(item.icon.dataUrl);
-        if (bytes) {
-          binaryAssets[iconPath] = bytes;
-          iconMap.push({ fullId: stage.itemId, iconPath });
-        }
+        if (bytes) binaryAssets[`img/items/${stage.itemId.slice(5)}.${ext}`] = bytes;
       }
     }
-
-    imagePrompts.push(
-      `## ${item.name} (\`img/items/${safeMod}_${sanitizeSlug(item.slug)}.webp\`)`,
-      `- **Loại:** ${item.type} · **Ngũ hành:** ${item.element} · **Phẩm:** ${item.grade}`,
-      `- **Prompt gợi ý:** Traditional Chinese Gongbi painting style xianxia ${item.type} icon, "${item.name}", ${item.element} elemental aura, clean silhouette centered on transparent background, crisp edges for 128x128 UI icon, no text, no watermark.`,
+    prompts.push(
+      `## ${item.name} (\`img/items/${safeMod}_${slug}.webp\`)`,
+      `Traditional Chinese Gongbi painting style xianxia ${item.type} icon, "${item.name}", ${item.element} elemental aura, clean silhouette centered on transparent background, crisp edges for a 128x128 icon, no text, no watermark.`,
       '',
     );
   }
 
-  // Include imported items in lookup & copy them into combined mod when building a set
-  for (const imp of importedItems) {
-    itemLookup.set(imp.fullId, { grade: imp.grade, name: imp.name });
-  }
-
-  // 3. Optional Set (`bo.*`)
-  let generatedSetId: string | null = null;
+  let setId: string | null = null;
   if (setDraft && setDraft.selectedItemIds.length >= 2) {
-    const builtSet = buildSetFiles(meta, setDraft, itemLookup);
-    if (builtSet) {
-      files[builtSet.contentPath] = builtSet.contentYaml;
-      files[builtSet.i18nPath] = builtSet.i18nYaml;
-      generatedSetId = builtSet.setFullId;
+    const members = resolveSetMembers(setDraft, listSetCandidates(meta, items, importedItems));
+    const built = buildSetFiles(meta, setDraft, members);
+    if (built) {
+      files[freePath(files, built.contentPath)] = built.contentYaml;
+      files[freePath(files, built.i18nPath)] = built.i18nYaml;
+      setId = built.setFullId;
 
-      // If any selected set item came from imported zips, include its YAML so the combined zip is self-contained
-      const selectedImported = importedItems.filter((imp) =>
-        setDraft.selectedItemIds.includes(imp.fullId),
-      );
-      if (selectedImported.length > 0) {
-        const impSlug = sanitizeSlug(setDraft.setId, 'bo') + '_imported';
-        files[`content/items/${impSlug}.yaml`] = yaml.dump(
-          selectedImported.map((x) => x.rawEntry),
-          { lineWidth: 120, noRefs: true },
-        );
+      // Copy the chosen items of other mods, so the exported mod works on its own.
+      const targets = importedTargetIds(meta, items, importedItems);
+      for (const imp of importedItems) {
+        const id = targets.get(imp.fullId)!;
+        if (!built.memberIds.includes(id)) continue;
+        const fileName = `${id.slice(5 + safeMod.length + 1)}.yaml`;
+        files[freePath(files, `content/items/${fileName}`)] = dumpYaml([{ ...imp.rawEntry, id }]);
+        for (const [lang, fields] of Object.entries(imp.i18n ?? {})) {
+          files[freePath(files, `i18n/${lang}/items/${fileName}`)] = dumpYaml({ [id]: fields });
+        }
+        if (imp.icon) binaryAssets[`img/items/${id.slice(5)}.${imp.icon.ext}`] = base64ToBytes(imp.icon.base64);
+        exported.push({ id, name: imp.name, price: Number(imp.rawEntry.price) || 0 });
       }
     }
   }
 
-  // 4. main.js
-  files['main.js'] = generateMainJs(meta, allItemIds, iconMap);
+  // Items deleted or renamed in the forge leave no translation behind.
+  if (carried) {
+    const present = new Set(exported.map((x) => x.id));
+    for (const path of Object.keys(carried.files)) {
+      if (!/^i18n\/[^/]+\/(?!_).+\.ya?ml$/i.test(path)) continue;
+      const ids = Object.keys(asObject(safeLoad(files[path])));
+      const removed = new Set(
+        ids.filter((id) => id.startsWith(`item.${carried.sourceModId}_`) && !present.has(id) && !carriedContentHas(carried, id)),
+      );
+      const text = removed.size > 0 ? carriedTranslation(files[path], removed) : files[path];
+      if (text === null) delete files[path];
+      else files[path] = text;
+    }
+  }
 
-  // 5. README.md & images.md
-  files['README.md'] = `# ${meta.name} (\`${safeMod}\`)
+  if (!(script in files)) {
+    const prices = new Map(exported.map((x) => [x.id, x.price]));
+    const lines = buildUpgradeLines(exported);
+    files[script] = generateMainJs({
+      modId: safeMod,
+      modName: meta.name.trim() || safeMod,
+      upgradeYears: meta.upgradeYears,
+      lines,
+      costs: buildUpgradeCosts(lines, prices),
+    });
+  }
+
+  if (!('README.md' in files)) files['README.md'] = buildReadme(meta, safeMod, exported.length, setId);
+  if (!('images.md' in files)) files['images.md'] = prompts.join('\n');
+
+  return { files, binaryAssets, itemIds: exported.map((x) => x.id), setId, issues };
+}
+
+function safeLoad(raw: string): unknown {
+  try {
+    return yaml.load(raw);
+  } catch {
+    return null;
+  }
+}
+
+function carriedContentHas(carried: CarriedPackage, id: string): boolean {
+  return Object.entries(carried.files).some(([path, text]) => /^content\//i.test(path) && text.includes(id));
+}
+
+function buildReadme(meta: ModMeta, safeMod: string, count: number, setId: string | null): string {
+  return t(
+    `# ${meta.name} (\`${safeMod}\`)
 
 - **Phiên bản:** ${meta.version}
 - **Tác giả:** ${meta.author}
-- **Số vật phẩm:** ${allItemIds.length}
-${generatedSetId ? `- **Bộ trang bị:** \`${generatedSetId}\`\n` : ''}
-## Cài đặt vào Vạn Kiếp Tu Tiên
+- **Số vật phẩm:** ${count}
+${setId ? `- **Bộ trang bị:** \`${setId}\`\n` : ''}
+## Cài đặt
 
-1. Mở game -> **Cài đặt (Settings)** -> **Mods** -> **Cài mod (Install mod)**.
-2. Chọn file \`${safeMod}.zip\` vừa tải từ Item Forge.
+1. Mở game, vào **Cài đặt**, **Mods**, **Cài mod**.
+2. Chọn file \`${safeMod}.zip\`.
 3. Bật mod và tải lại trang.
-4. Nếu có lỗi khởi động, thêm \`?nomods\` vào cuối đường dẫn trình duyệt.
-`;
+4. Mở bảng của mod trong game để nhận và nâng bậc vật phẩm.
 
-  files['images.md'] = imagePrompts.join('\n');
+Nếu game không khởi động được, thêm \`?nomods\` vào cuối địa chỉ.
+`,
+    `# ${meta.name} (\`${safeMod}\`)
 
-  return {
-    files,
-    binaryAssets,
-    itemIds: allItemIds,
-    setId: generatedSetId,
-  };
+- **Version:** ${meta.version}
+- **Author:** ${meta.author}
+- **Items:** ${count}
+${setId ? `- **Set:** \`${setId}\`\n` : ''}
+## Install
+
+1. In the game, open **Settings**, **Mods**, **Install mod**.
+2. Choose \`${safeMod}.zip\`.
+3. Turn the mod on and reload the page.
+4. Open the mod's panel in the game to get and upgrade the items.
+
+If the game no longer starts, add \`?nomods\` to the end of the address.
+`,
+  );
+}
+
+function toZip(files: Record<string, string>, binaryAssets: Record<string, Uint8Array>): JSZip {
+  const zip = new JSZip();
+  for (const [path, content] of Object.entries(files)) zip.file(path, content);
+  for (const [path, bytes] of Object.entries(binaryAssets)) zip.file(path, bytes);
+  return zip;
 }
 
 export async function exportBundleToZipBlob(
   files: Record<string, string>,
   binaryAssets: Record<string, Uint8Array> = {},
 ): Promise<Blob> {
-  const zip = new JSZip();
-  for (const [path, content] of Object.entries(files)) {
-    zip.file(path, content);
-  }
-  for (const [path, bytes] of Object.entries(binaryAssets)) {
-    zip.file(path, bytes);
-  }
-  return zip.generateAsync({ type: 'blob' });
+  return toZip(files, binaryAssets).generateAsync({ type: 'blob', compression: 'DEFLATE' });
 }
 
 export async function exportBundleToUint8Array(
   files: Record<string, string>,
   binaryAssets: Record<string, Uint8Array> = {},
 ): Promise<Uint8Array> {
-  const zip = new JSZip();
-  for (const [path, content] of Object.entries(files)) {
-    zip.file(path, content);
-  }
-  for (const [path, bytes] of Object.entries(binaryAssets)) {
-    zip.file(path, bytes);
-  }
-  return zip.generateAsync({ type: 'uint8array' });
+  return toZip(files, binaryAssets).generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }

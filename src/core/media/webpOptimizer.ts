@@ -1,4 +1,5 @@
 import type { IconAsset } from '../types';
+import { t } from '../i18n';
 
 const TARGET_SIZE_PX = 128;
 const TARGET_MAX_BYTES = 70 * 1024; // 70 kB game recommendation
@@ -17,7 +18,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = (err) => reject(err);
+    img.onerror = () => reject(new Error(t('Không đọc được ảnh này.', 'This image cannot be read.')));
     img.src = src;
   });
 }
@@ -32,7 +33,7 @@ function estimateBase64Bytes(dataUrl: string): number {
  */
 export async function processUploadedIcon(file: File, autoOptimize = true): Promise<IconAsset> {
   if (file.size > HARD_MAX_BYTES && !autoOptimize) {
-    throw new Error('Ảnh vượt quá giới hạn 1 MB của game.');
+    throw new Error(t('Ảnh vượt quá giới hạn 1 MB của game.', 'The image is over the 1 MB limit of the game.'));
   }
 
   const originalDataUrl = await readFileAsDataUrl(file);

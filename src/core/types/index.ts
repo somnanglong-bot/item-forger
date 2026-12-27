@@ -22,20 +22,10 @@ export type SkillType = 'attack' | 'defense' | 'healing' | 'crowd_control';
 
 export type SkillScope = '' | 'spread' | 'all' | 'self' | 'allies' | 'weakest';
 
-export type SkillEffectKind =
-  | ''
-  | 'afterimage'
-  | 'bleed'
-  | 'burn'
-  | 'chill'
-  | 'poison'
-  | 'decay'
-  | 'sunder'
-  | 'stun'
-  | 'shield'
-  | 'detonate';
+/** Known kinds are listed in EFFECT_PRESETS; imported mods may use any other kind the game knows. */
+export type SkillEffectKind = string;
 
-export type DetonateStatus = 'bleed' | 'burn' | 'chill' | 'poison' | 'decay' | 'sunder';
+export type DetonateStatus = 'afterimage' | 'bleed' | 'burn' | 'charge' | 'poison';
 
 export type PassiveKey =
   | 'max_hp'
@@ -128,7 +118,13 @@ export interface ItemDraft {
   upgrades: number;
   statMultiplier: number;
   includeRecipe: boolean;
+  /** Recipe ingredients, one `item.id: count` per line. */
+  recipeMaterials: string;
   icon: IconAsset | null;
+  /** Original YAML entry of an imported item, so fields the form does not show survive a round trip. */
+  sourceEntry?: Record<string, unknown>;
+  /** Original Vietnamese translation of an imported item. */
+  sourceI18n?: Record<string, unknown>;
 }
 
 export type SetPassiveStat = 'divine_sense' | 'comprehension' | 'constitution' | 'dao_heart' | 'luck' | 'agility' | 'max_hp';
@@ -140,15 +136,30 @@ export interface ImportedModItem {
   sourceModId: string;
   sourceZipName: string;
   rawEntry: Record<string, unknown>;
+  /** Translations of this item by language code. */
+  i18n?: Record<string, Record<string, unknown>>;
+  icon?: { base64: string; ext: string } | null;
+}
+
+/** Everything of an imported mod that the forge does not edit but must export again. */
+export interface CarriedPackage {
+  sourceModId: string;
+  modYaml: Record<string, unknown>;
+  files: Record<string, string>;
+  /** Binary files as base64, because drafts are stored as JSON. */
+  assets: Record<string, string>;
 }
 
 export interface SetDraft {
   setId: string;
   name: string;
   description: string;
+  /** Stable references (`<item uid>#<stage>` or `imp:<id>`), so renaming never breaks a set. */
   selectedItemIds: string[];
   twoPieceStat: SetPassiveStat;
   twoPieceValue: number;
+  /** max_hp given by the tiers between 2 items and the full set (sets of 4 or 5). */
+  middleTierHp: number;
   comboSkillName: string;
   comboSkillPower: number;
   momentumStacks: number;
@@ -191,4 +202,7 @@ export interface FixReport {
   binaryAssets: Record<string, Uint8Array>;
   parsedItems: ItemDraft[];
   parsedMeta: ModMeta;
+  carried: CarriedPackage;
+  /** False when the content uses the original Vietnamese keys, which the forge cannot edit. */
+  editable: boolean;
 }

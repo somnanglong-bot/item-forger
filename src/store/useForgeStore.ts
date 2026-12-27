@@ -1,8 +1,23 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import { del, get, set } from 'idb-keyval';
-import type { ImportedModItem, ItemDraft, ModMeta, SetDraft, WorkspaceTab } from '../core/types';
-import { autoScaleItemPassives, createDefaultItem } from '../core/rules/gameRules';
+import type {
+  CarriedPackage,
+  FixReport,
+  ImportedModItem,
+  ItemDraft,
+  ModMeta,
+  SetDraft,
+  WorkspaceTab,
+} from '../core/types';
+import { type Lang, detectLang, t } from '../core/i18n';
+import {
+  DETONATE_STATUSES,
+  autoScaleItemPassives,
+  createDefaultItem,
+  newUid,
+  uniqueSlug,
+} from '../core/rules/gameRules';
 
 const idbStorage: StateStorage = {
   getItem: async (name: string): Promise<string | null> => {
@@ -28,8 +43,6 @@ const idbStorage: StateStorage = {
   },
 };
 
-const initialItem = createDefaultItem(1);
-
 const DEFAULT_META: ModMeta = {
   id: 'vi_du',
   name: 'My Item Mod',
@@ -38,15 +51,16 @@ const DEFAULT_META: ModMeta = {
   upgradeYears: 5,
 };
 
-const DEFAULT_SET: SetDraft = {
+export const DEFAULT_SET: SetDraft = {
   setId: 'thanh_phong_bo',
-  name: 'Thanh Phong Thất Sát Bộ',
+  name: 'Thanh Phong Bộ',
   description: 'Bộ pháp khí cộng hưởng linh lực phong hệ.',
   selectedItemIds: [],
   twoPieceStat: 'divine_sense',
   twoPieceValue: 1,
+  middleTierHp: 0.005,
   comboSkillName: 'Cuồng Phong Phá Không',
-  comboSkillPower: 0.75,
+  comboSkillPower: 0.7,
   momentumStacks: 3,
   comboEffectKind: 'decay',
   comboEffectTurns: 2,
@@ -54,14 +68,20 @@ const DEFAULT_SET: SetDraft = {
   comboEffectChance: 0.6,
 };
 
-interface ForgeStoreState {
+interface ForgeData {
+  lang: Lang;
   activeTab: WorkspaceTab;
   meta: ModMeta;
   items: ItemDraft[];
   selectedUid: string;
   setDraft: SetDraft;
   importedItems: ImportedModItem[];
+  /** Parts of an opened mod that the forge keeps but does not edit. */
+  carried: CarriedPackage | null;
+}
 
+interface ForgeStoreState extends ForgeData {
+  setLang: (lang: Lang) => void;
   setActiveTab: (tab: WorkspaceTab) => void;
   updateMeta: (patch: Partial<ModMeta>) => void;
   selectItem: (uid: string) => void;
@@ -72,40 +92,71 @@ interface ForgeStoreState {
   autoScaleSelectedPassives: () => void;
 
   updateSetDraft: (patch: Partial<SetDraft>) => void;
-  toggleSetItem: (fullId: string) => void;
+  /** `aliases` are other references to the same item, such as the plain id stored by older versions. */
+  toggleSetItem: (ref: string, aliases?: string[]) => void;
   addImportedItems: (incoming: ImportedModItem[]) => void;
   clearImportedItems: () => void;
 
-  loadFixedModIntoForge: (meta: ModMeta, items: ItemDraft[]) => void;
+  loadFixedModIntoForge: (report: FixReport) => void;
   resetAll: () => void;
+}
+
+function freshData(): Omit<ForgeData, 'lang' | 'activeTab'> {
+  const item = createDefaultItem(1);
+  return {
+    meta: DEFAULT_META,
+    items: [item],
+    selectedUid: item.uid,
+    setDraft: DEFAULT_SET,
+    importedItems: [],
+    carried: null,
+  };
+}
+
+/** Fills fields that drafts saved by older versions do not have. */
+export function upgradeSavedData(saved: Partial<ForgeData>): Partial<ForgeData> {
+  const blank = createDefaultItem(2);
+  const items = (saved.items ?? []).map((item): ItemDraft => {
+    const skill = { ...blank.skill, ...item.skill };
+    // Offered by older versions, unknown to the game
+    if (skill.effectKind === 'stun' || skill.effectKind === 'shield') skill.effectKind = '';
+    if (!(DETONATE_STATUSES as readonly string[]).includes(skill.detonateStatus)) skill.detonateStatus = 'bleed';
+    return { ...blank, ...item, skill };
+  });
+  const result: Partial<ForgeData> = { ...saved };
+  if (items.length > 0) {
+    result.items = items;
+    if (!items.some((x) => x.uid === saved.selectedUid)) result.selectedUid = items[0].uid;
+  } else {
+    delete result.items;
+    delete result.selectedUid;
+  }
+  if (saved.setDraft) {
+    result.setDraft = { ...DEFAULT_SET, ...saved.setDraft };
+    if (['stun', 'shield'].includes(result.setDraft.comboEffectKind)) result.setDraft.comboEffectKind = '';
+  }
+  return result;
 }
 
 export const useForgeStore = create<ForgeStoreState>()(
   persist(
     (setState) => ({
+      lang: detectLang(),
       activeTab: 'forge',
-      meta: DEFAULT_META,
-      items: [initialItem],
-      selectedUid: initialItem.uid,
-      setDraft: DEFAULT_SET,
-      importedItems: [],
+      ...freshData(),
 
+      setLang: (lang) => setState({ lang }),
       setActiveTab: (activeTab) => setState({ activeTab }),
 
-      updateMeta: (patch) =>
-        setState((s) => ({
-          meta: { ...s.meta, ...patch },
-        })),
+      updateMeta: (patch) => setState((s) => ({ meta: { ...s.meta, ...patch } })),
 
       selectItem: (selectedUid) => setState({ selectedUid }),
 
       addItem: () =>
         setState((s) => {
           const next = createDefaultItem(s.items.length + 1);
-          return {
-            items: [...s.items, next],
-            selectedUid: next.uid,
-          };
+          next.slug = uniqueSlug(next.slug, s.items);
+          return { items: [...s.items, next], selectedUid: next.uid };
         }),
 
       duplicateItem: (uid) =>
@@ -114,24 +165,24 @@ export const useForgeStore = create<ForgeStoreState>()(
           if (!src) return s;
           const copy: ItemDraft = {
             ...structuredClone(src),
-            uid: `item_${Date.now()}_${s.items.length + 1}`,
-            slug: `${src.slug}_copy`,
-            name: `${src.name} (Bản sao)`,
+            uid: newUid(),
+            name: `${src.name} ${t('(Bản sao)', '(copy)')}`,
           };
-          return {
-            items: [...s.items, copy],
-            selectedUid: copy.uid,
-          };
+          copy.slug = uniqueSlug(`${src.slug}_copy`, s.items, copy);
+          return { items: [...s.items, copy], selectedUid: copy.uid };
         }),
 
       deleteItem: (uid) =>
         setState((s) => {
           if (s.items.length <= 1) return s;
-          const nextItems = s.items.filter((x) => x.uid !== uid);
-          const nextSelected = s.selectedUid === uid ? nextItems[0].uid : s.selectedUid;
+          const items = s.items.filter((x) => x.uid !== uid);
           return {
-            items: nextItems,
-            selectedUid: nextSelected,
+            items,
+            selectedUid: s.selectedUid === uid ? items[0].uid : s.selectedUid,
+            setDraft: {
+              ...s.setDraft,
+              selectedItemIds: s.setDraft.selectedItemIds.filter((ref) => !ref.startsWith(`${uid}#`)),
+            },
           };
         }),
 
@@ -142,72 +193,54 @@ export const useForgeStore = create<ForgeStoreState>()(
 
       autoScaleSelectedPassives: () =>
         setState((s) => ({
-          items: s.items.map((item) =>
-            item.uid === s.selectedUid ? autoScaleItemPassives(item) : item,
-          ),
+          items: s.items.map((item) => (item.uid === s.selectedUid ? autoScaleItemPassives(item) : item)),
         })),
 
-      updateSetDraft: (patch) =>
-        setState((s) => ({
-          setDraft: { ...s.setDraft, ...patch },
-        })),
+      updateSetDraft: (patch) => setState((s) => ({ setDraft: { ...s.setDraft, ...patch } })),
 
-      toggleSetItem: (fullId) =>
+      toggleSetItem: (ref, aliases = []) =>
         setState((s) => {
-          const exists = s.setDraft.selectedItemIds.includes(fullId);
-          if (exists) {
-            return {
-              setDraft: {
-                ...s.setDraft,
-                selectedItemIds: s.setDraft.selectedItemIds.filter((id) => id !== fullId),
-              },
-            };
-          }
-          if (s.setDraft.selectedItemIds.length >= 5) return s;
-          return {
-            setDraft: {
-              ...s.setDraft,
-              selectedItemIds: [...s.setDraft.selectedItemIds, fullId],
-            },
-          };
+          const own = new Set([ref, ...aliases]);
+          const rest = s.setDraft.selectedItemIds.filter((x) => !own.has(x));
+          const wasSelected = rest.length < s.setDraft.selectedItemIds.length;
+          return { setDraft: { ...s.setDraft, selectedItemIds: wasSelected ? rest : [...rest, ref] } };
         }),
 
       addImportedItems: (incoming) =>
         setState((s) => {
           const byId = new Map(s.importedItems.map((x) => [x.fullId, x]));
-          for (const item of incoming) {
-            byId.set(item.fullId, item);
-          }
+          for (const item of incoming) byId.set(item.fullId, item);
           return { importedItems: Array.from(byId.values()) };
         }),
 
-      clearImportedItems: () => setState({ importedItems: [] }),
+      clearImportedItems: () =>
+        setState((s) => ({
+          importedItems: [],
+          setDraft: {
+            ...s.setDraft,
+            selectedItemIds: s.setDraft.selectedItemIds.filter((ref) => !ref.startsWith('imp:')),
+          },
+        })),
 
-      loadFixedModIntoForge: (meta, items) =>
-        setState(() => {
-          const safeItems = items.length > 0 ? items : [createDefaultItem(1)];
+      loadFixedModIntoForge: (report) =>
+        setState((s) => {
+          if (report.parsedItems.length === 0) return s;
           return {
-            meta,
-            items: safeItems,
-            selectedUid: safeItems[0].uid,
+            meta: report.parsedMeta,
+            items: report.parsedItems,
+            selectedUid: report.parsedItems[0].uid,
+            carried: report.carried,
+            setDraft: { ...s.setDraft, selectedItemIds: [] },
             activeTab: 'forge',
           };
         }),
 
-      resetAll: () => {
-        const fresh = createDefaultItem(1);
-        setState({
-          meta: DEFAULT_META,
-          items: [fresh],
-          selectedUid: fresh.uid,
-          setDraft: DEFAULT_SET,
-          importedItems: [],
-        });
-      },
+      resetAll: () => setState(freshData()),
     }),
     {
       name: 'van-kiep-item-forge-v1',
       storage: createJSONStorage(() => idbStorage),
+      merge: (saved, current) => ({ ...current, ...upgradeSavedData((saved ?? {}) as Partial<ForgeData>) }),
     },
   ),
 );

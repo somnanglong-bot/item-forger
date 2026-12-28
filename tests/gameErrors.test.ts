@@ -4,7 +4,7 @@ import { analyzeAndFixModZip } from '../src/core/fixer/modFixer';
 import { generateModBundle } from '../src/core/generators/modGenerator';
 import { DETONATE_STATUSES } from '../src/core/rules/gameRules';
 import { parseValidatorLog, validateModFiles } from '../src/core/validator/modValidator';
-import { META, item, treasure, zipOf } from './helpers';
+import { META, item, setDraft, treasure, zipOf } from './helpers';
 
 // Errors the game reported for a mod made with the first version of this app.
 const OLD_MOD = {
@@ -76,6 +76,38 @@ describe('errors reported by the game', () => {
     const { files } = generateModBundle(META, [plain]);
     expect(entryOf(files, `content/items/${plain.slug}.yaml`).familiar).toEqual({ type: 'soul', discount: true });
     expect(codes(files)).not.toContain('FAMILIAR_TREASURE_ONLY');
+  });
+
+  it('keeps afterimage at one turn in items and sets', async () => {
+    const two = [item({ slug: 'a' }), item({ slug: 'b' })].map((x) => ({
+      ...x,
+      skill: { ...x.skill, name: 'Trảm', effectKind: 'afterimage', effectTurns: 2 },
+    }));
+    const set = setDraft({
+      setId: 'bo',
+      selectedItemIds: two.map((x) => `${x.uid}#0`),
+      comboEffectKind: 'afterimage',
+      comboEffectTurns: 2,
+    });
+    const { files } = generateModBundle(META, two, set);
+    const setPath = 'content/sets/bo.yaml';
+    expect(entryOf(files, 'content/items/a.yaml').skills.effects[0].turns).toBe(1);
+    expect(entryOf(files, setPath).set_tiers['2'].skills.effects[0].turns).toBe(1);
+    expect(codes(files)).not.toContain('EFFECT_TURNS');
+
+    const broken = { ...files };
+    for (const path of ['content/items/a.yaml', setPath]) broken[path] = broken[path].replace('turns: 1', 'turns: 2');
+    expect(codes(broken).filter((c) => c === 'EFFECT_TURNS')).toHaveLength(2);
+    const report = await analyzeAndFixModZip(await zipOf(broken));
+    expect(report.afterIssues.map((i) => i.code)).not.toContain('EFFECT_TURNS');
+    expect(entryOf(report.fixedFiles, setPath)).toEqual(entryOf(files, setPath));
+  });
+
+  it('points at the other mod when the log names one', () => {
+    const [issue] = parseValidatorLog('[demo]\nLỗi nội dung (bo.vi_du_u_anh_ma_trang bậc 3): Tàn ảnh giữ 1 lượt');
+    expect(issue.code).toBe('LOG_OTHER_MOD');
+    const [own] = parseValidatorLog('[demo]\nLỗi nội dung (item.demo_kiem): kinds');
+    expect(own.code).toBe('LOG_GENERIC_ERROR');
   });
 
   it('does not suggest deleting the translation of a dropped item', () => {

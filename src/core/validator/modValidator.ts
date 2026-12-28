@@ -37,8 +37,30 @@ export function parseValidatorLog(logText: string): ValidatorIssue[] {
   // The game reports the translations of an item it dropped as unknown ids.
   const dropped = lines.map((l) => l.match(/^Bỏ mục (\S+):/)?.[1]).filter((id): id is string => id !== undefined);
 
+  let reportedMod = '';
   lines.forEach((line, idx) => {
-    if (/^\[[a-z0-9_-]+\]$/i.test(line)) return;
+    const header = line.match(/^\[([a-z0-9_-]+)\]$/i);
+    if (header) {
+      reportedMod = header[1];
+      return;
+    }
+
+    // An error in one installed mod can also stop the content of another, and the game then lists it under both.
+    const foreignId = line.match(/^Lỗi nội dung \(((?:item|bo|dp)\.[a-z0-9_]+)/)?.[1];
+    if (reportedMod && foreignId && !hasModPrefix(foreignId, reportedMod)) {
+      issues.push({
+        id: `log_${idx}`,
+        severity: 'error',
+        file: 'mod',
+        code: 'LOG_OTHER_MOD',
+        message: line,
+        fixHint: t(
+          `${foreignId} thuộc một mod khác đang cài. Hãy sửa hoặc tắt mod đó.`,
+          `${foreignId} belongs to another installed mod. Repair or turn off that mod.`,
+        ),
+      });
+      return;
+    }
 
     if (/không đẩy mod nào vào tuTienMods|did not push.*tuTienMods/i.test(line)) {
       issues.push({

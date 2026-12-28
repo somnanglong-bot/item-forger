@@ -16,6 +16,7 @@ import {
   type StageRow,
   assignSlugs,
   computeUpgradeStages,
+  effectTurns,
   extraEffects,
   roleOfDraft,
   roundNum,
@@ -116,7 +117,7 @@ function buildSkill(item: ItemDraft, stage: StageRow, source: Entry): Entry {
     const effect: Entry = {
       ...(sourceEffect.kind === skill.effectKind ? sourceEffect : {}),
       kind: skill.effectKind,
-      turns: Math.max(1, Math.round(skill.effectTurns || 1)),
+      turns: effectTurns(skill.effectKind, skill.effectTurns),
       ratio: roundNum(skill.effectRatio, 3),
       chance: roundNum(Math.min(1, Math.max(0, skill.effectChance)), 3),
     };
@@ -351,7 +352,7 @@ export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCan
       combo.effects = [
         {
           kind: setDraft.comboEffectKind,
-          turns: Math.max(1, Math.round(setDraft.comboEffectTurns || 1)),
+          turns: effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns),
           ratio: roundNum(setDraft.comboEffectRatio, 3),
           chance: roundNum(Math.min(1, Math.max(0, setDraft.comboEffectChance)), 3),
         },

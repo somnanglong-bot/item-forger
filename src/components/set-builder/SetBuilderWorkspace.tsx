@@ -5,6 +5,8 @@ import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
 import {
   EFFECT_PRESETS,
+  FIXED_EFFECT_TURNS,
+  effectTurns,
   type SkillShape,
   getGradeInfo,
   sanitizeSlug,
@@ -73,7 +75,7 @@ export function SetBuilderWorkspace() {
       ? [
           {
             kind: setDraft.comboEffectKind,
-            turns: setDraft.comboEffectTurns,
+            turns: effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns),
             ratio: setDraft.comboEffectRatio,
             chance: setDraft.comboEffectChance,
           },
@@ -322,7 +324,7 @@ export function SetBuilderWorkspace() {
               {setDraft.comboEffectKind && (
                 <>
                   <Field label="turns">
-                    <NumberInput min={1} value={setDraft.comboEffectTurns} onChange={(n) => updateSetDraft({ comboEffectTurns: Math.round(n) })} />
+                    <NumberInput min={1} max={FIXED_EFFECT_TURNS[setDraft.comboEffectKind]} value={effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns)} onChange={(n) => updateSetDraft({ comboEffectTurns: Math.round(n) })} />
                   </Field>
                   <Field label="ratio">
                     <NumberInput step={0.05} value={setDraft.comboEffectRatio} onChange={(comboEffectRatio) => updateSetDraft({ comboEffectRatio })} />

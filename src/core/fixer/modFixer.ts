@@ -29,6 +29,7 @@ import {
 import {
   DETONATE_STATUSES,
   EFFECT_STATUSES,
+  FIXED_EFFECT_TURNS,
   TREASURE_FAMILIAR_KEYS,
   ELEMENTS,
   PASSIVE_SPECS,
@@ -206,6 +207,26 @@ function repairKinds(effect: Entry): Entry {
   return { ...effect, kinds: kept.length > 0 ? kept : [allowed[0]] };
 }
 
+/** Corrects effects the game rejects. Returns null when the skill is fine. */
+function repairSkillEffects(skill: Entry): { effects: unknown; summary: string } | null {
+  const before = Array.isArray(skill.effects) ? skill.effects : [skill.effects];
+  const after = before.map((effect) => {
+    if (!isObject(effect)) return effect;
+    const turns = FIXED_EFFECT_TURNS[String(effect.kind)];
+    const wrongTurns = turns !== undefined && effect.turns !== undefined && Number(effect.turns) !== turns;
+    return repairKinds(wrongTurns ? { ...effect, turns } : effect);
+  });
+  const changed = after.filter((effect, i) => effect !== before[i]) as Entry[];
+  if (changed.length === 0) return null;
+  const now = changed
+    .map((e) => `${String(e.kind)}, turns ${String(e.turns ?? 1)}${e.kinds === undefined ? '' : `, kinds ${String(e.kinds)}`}`)
+    .join('; ');
+  return {
+    effects: Array.isArray(skill.effects) ? after : after[0],
+    summary: t(`sửa hiệu ứng game không nhận (${now}).`, `corrected effects the game does not accept (${now}).`),
+  };
+}
+
 function normalizeEntry(
   raw: Entry,
   modId: string,
@@ -254,6 +275,21 @@ function normalizeEntry(
         entry.set_tiers = tiers;
         log('set', t(`${entryId}: thêm mốc ${missing.join(', ')} còn thiếu trong set_tiers.`, `${entryId}: added the missing step ${missing.join(', ')} to set_tiers.`));
       }
+    }
+    if (isObject(entry.set_tiers)) {
+      const tiers: Entry = { ...entry.set_tiers };
+      for (const [step, tier] of Object.entries(tiers)) {
+        if (!isObject(tier) || !tier.skills) continue;
+        const list = Array.isArray(tier.skills) ? tier.skills : [tier.skills];
+        const fixed = list.map((skill) => {
+          const repaired = isObject(skill) ? repairSkillEffects(skill) : null;
+          if (!repaired) return skill;
+          log('set', `${entryId} (${step}): ${repaired.summary}`);
+          return { ...skill, effects: repaired.effects };
+        });
+        if (fixed.some((skill, i) => skill !== list[i])) tiers[step] = { ...tier, skills: Array.isArray(tier.skills) ? fixed : fixed[0] };
+      }
+      if (Object.keys(tiers).some((step) => tiers[step] !== (entry.set_tiers as Entry)[step])) entry.set_tiers = tiers;
     }
     return entry;
   }
@@ -325,13 +361,11 @@ function normalizeEntry(
         skill.skill_type = 'attack';
         note('skill_type');
       }
-      const effects = Array.isArray(skill.effects) ? skill.effects : [skill.effects];
-      if (effects.some((e) => isObject(e) && repairKinds(e) !== e)) {
-        const repaired = effects.map((e) => (isObject(e) ? repairKinds(e) : e));
-        skill.effects = Array.isArray(skill.effects) ? repaired : repaired[0];
+      const repaired = repairSkillEffects(skill);
+      if (repaired) {
+        skill.effects = repaired.effects;
         touched = true;
-        const now = repaired.filter(isObject).filter((e) => e.kinds !== undefined).map((e) => `${String(e.kind)}: ${String(e.kinds)}`);
-        log('structure', t(`${entryId}: sửa kinds không hợp lệ của hiệu ứng (${now.join('; ') || 'đã bỏ'}).`, `${entryId}: corrected effect kinds the game does not accept (${now.join('; ') || 'removed'}).`));
+        log('structure', `${entryId}: ${repaired.summary}`);
       }
       const shape = readSkillShape(skill);
       if (!(Number(skill.skill_power) > 0)) {

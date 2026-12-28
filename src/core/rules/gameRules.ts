@@ -251,6 +251,13 @@ export const EFFECT_STATUSES: Record<string, readonly string[]> = {
   steal: ['empower', 'regen', 'endure', 'afterimage', 'charge', 'righteous'],
 };
 
+/** Effects whose `turns` the game fixes. Any other number makes it drop the content. */
+export const FIXED_EFFECT_TURNS: Record<string, number> = { afterimage: 1 };
+
+export function effectTurns(kind: string, turns: number): number {
+  return FIXED_EFFECT_TURNS[kind] ?? Math.max(1, Math.round(turns || 1));
+}
+
 /** Keys of `familiar` that only work on treasures, which are artifacts without a skill. */
 export const TREASURE_FAMILIAR_KEYS = ['discount', 'heal_familiars', 'familiar_regen', 'coffin_nursing'] as const;
 
@@ -595,7 +602,7 @@ export function draftSkillShape(item: ItemDraft): SkillShape {
     cooldown: skill.cooldown,
     scope: skill.scope,
     effects: skill.effectKind
-      ? [{ kind: skill.effectKind, turns: skill.effectTurns, ratio: skill.effectRatio, chance: skill.effectChance }, ...extra]
+      ? [{ kind: skill.effectKind, turns: effectTurns(skill.effectKind, skill.effectTurns), ratio: skill.effectRatio, chance: skill.effectChance }, ...extra]
       : extra,
   };
 }

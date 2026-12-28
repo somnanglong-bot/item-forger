@@ -17,6 +17,8 @@ import { downloadZip } from '@/core/download';
 import {
   DETONATE_STATUSES,
   EFFECT_PRESETS,
+  FIXED_EFFECT_TURNS,
+  effectTurns,
   ELEMENTS,
   FAMILIAR_KINDS,
   OFF_SCALE_GRADE,
@@ -861,7 +863,7 @@ export function ForgeWorkspace() {
             {item.skill.effectKind && (
               <div className="grid grid-cols-3 gap-3 sm:col-span-4">
                 <Field label="turns" tip={t('Hiệu ứng kéo dài mấy lượt.', 'How many turns the effect lasts.')}>
-                  <NumberInput min={1} value={item.skill.effectTurns} onChange={(n) => patchSkill({ effectTurns: Math.round(n) })} />
+                  <NumberInput min={1} max={FIXED_EFFECT_TURNS[item.skill.effectKind]} value={effectTurns(item.skill.effectKind, item.skill.effectTurns)} onChange={(n) => patchSkill({ effectTurns: Math.round(n) })} />
                 </Field>
                 <Field label="ratio" tip={t('Độ mạnh dạng thập phân: 0.3 là 30%.', 'Strength of the effect as a fraction: 0.3 is 30%.')}>
                   <NumberInput step={0.05} value={item.skill.effectRatio} onChange={(effectRatio) => patchSkill({ effectRatio })} />

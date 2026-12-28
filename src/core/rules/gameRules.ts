@@ -258,6 +258,9 @@ export function effectTurns(kind: string, turns: number): number {
   return FIXED_EFFECT_TURNS[kind] ?? Math.max(1, Math.round(turns || 1));
 }
 
+/** A set's combo skill fires on its own, so the game rejects these keys on it, even with the value 0. */
+export const COMBO_FORBIDDEN_KEYS = ['fee', 'cooldown'] as const;
+
 /** Keys of `familiar` that only work on treasures, which are artifacts without a skill. */
 export const TREASURE_FAMILIAR_KEYS = ['discount', 'heal_familiars', 'familiar_regen', 'coffin_nursing'] as const;
 

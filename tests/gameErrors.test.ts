@@ -92,7 +92,9 @@ describe('errors reported by the game', () => {
     const { files } = generateModBundle(META, two, set);
     const setPath = 'content/sets/bo.yaml';
     expect(entryOf(files, 'content/items/a.yaml').skills.effects[0].turns).toBe(1);
-    expect(entryOf(files, setPath).set_tiers['2'].skills.effects[0].turns).toBe(1);
+    const combo = entryOf(files, setPath).set_tiers['2'].skills;
+    expect(combo.effects[0].turns).toBe(1);
+    expect(Object.keys(combo)).toEqual(['name', 'skill_type', 'skill_power', 'effects']);
     expect(codes(files)).not.toContain('EFFECT_TURNS');
 
     const broken = { ...files };
@@ -100,6 +102,18 @@ describe('errors reported by the game', () => {
     expect(codes(broken).filter((c) => c === 'EFFECT_TURNS')).toHaveLength(2);
     const report = await analyzeAndFixModZip(await zipOf(broken));
     expect(report.afterIssues.map((i) => i.code)).not.toContain('EFFECT_TURNS');
+    expect(entryOf(report.fixedFiles, setPath)).toEqual(entryOf(files, setPath));
+  });
+
+  it('removes fee and cooldown from a combo skill', async () => {
+    const two = [item({ slug: 'a' }), item({ slug: 'b' })];
+    const { files } = generateModBundle(META, two, setDraft({ setId: 'bo', selectedItemIds: two.map((x) => `${x.uid}#0`) }));
+    const setPath = 'content/sets/bo.yaml';
+    const broken = { ...files, [setPath]: files[setPath].replace(/( +)skill_type: attack/, '$1skill_type: attack\n$1fee: 0\n$1cooldown: 0') };
+    expect(codes(files)).not.toContain('COMBO_SKILL_KEY');
+    expect(codes(broken).filter((c) => c === 'COMBO_SKILL_KEY')).toHaveLength(2);
+    const report = await analyzeAndFixModZip(await zipOf(broken));
+    expect(report.afterIssues.map((i) => i.code)).not.toContain('COMBO_SKILL_KEY');
     expect(entryOf(report.fixedFiles, setPath)).toEqual(entryOf(files, setPath));
   });
 

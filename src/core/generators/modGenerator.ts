@@ -345,8 +345,6 @@ export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCan
       name: setDraft.comboSkillName.trim(),
       skill_type: 'attack',
       skill_power: roundNum(setDraft.comboSkillPower, 2),
-      fee: 0,
-      cooldown: 0,
     };
     if (setDraft.comboEffectKind) {
       combo.effects = [

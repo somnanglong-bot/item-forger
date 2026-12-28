@@ -27,6 +27,7 @@ import {
   usesVietnameseKeys,
 } from '../modFiles';
 import {
+  COMBO_FORBIDDEN_KEYS,
   DETONATE_STATUSES,
   EFFECT_STATUSES,
   FIXED_EFFECT_TURNS,
@@ -282,10 +283,21 @@ function normalizeEntry(
         if (!isObject(tier) || !tier.skills) continue;
         const list = Array.isArray(tier.skills) ? tier.skills : [tier.skills];
         const fixed = list.map((skill) => {
-          const repaired = isObject(skill) ? repairSkillEffects(skill) : null;
-          if (!repaired) return skill;
-          log('set', `${entryId} (${step}): ${repaired.summary}`);
-          return { ...skill, effects: repaired.effects };
+          if (!isObject(skill)) return skill;
+          const repaired = repairSkillEffects(skill);
+          const extra = COMBO_FORBIDDEN_KEYS.filter((key) => key in skill);
+          if (!repaired && extra.length === 0) return skill;
+          const next: Entry = { ...skill };
+          if (repaired) {
+            next.effects = repaired.effects;
+            log('set', `${entryId} (${step}): ${repaired.summary}`);
+          }
+          for (const key of extra) delete next[key];
+          if (extra.length > 0) {
+            const keys = extra.join(', ');
+            log('set', t(`${entryId} (${step}): bỏ ${keys} của chiêu hợp kích.`, `${entryId} (${step}): removed ${keys} from the combo skill.`));
+          }
+          return next;
         });
         if (fixed.some((skill, i) => skill !== list[i])) tiers[step] = { ...tier, skills: Array.isArray(tier.skills) ? fixed : fixed[0] };
       }

@@ -1,6 +1,7 @@
 import type { FixChangeLog, ItemCategory, PassiveKey, TestedStatKey, ValidatorIssue } from '../types';
 import { t } from '../i18n';
 import {
+  COMBO_FORBIDDEN_KEYS,
   EFFECT_STATUSES,
   FIXED_EFFECT_TURNS,
   HEIRLOOM,
@@ -257,7 +258,17 @@ export function checkSet(entry: Entry, file: string, grades: Map<string, number>
   }
 
   const tierMap = asObject(entry.set_tiers) ?? {};
-  checkEffects(listOf(Object.values(tierMap)).flatMap((tier) => listOf(tier.skills)), failInto(issues, file, id));
+  const fail = failInto(issues, file, id);
+  const comboSkills = listOf(Object.values(tierMap)).flatMap((tier) => listOf(tier.skills));
+  checkEffects(comboSkills, fail);
+  for (const key of COMBO_FORBIDDEN_KEYS) {
+    if (!comboSkills.some((skill) => key in skill)) continue;
+    fail(
+      'COMBO_SKILL_KEY',
+      t(`chiêu hợp kích không được có ${key}, game sẽ bỏ cả bộ.`, `the combo skill cannot have ${key}, so the game drops the set.`),
+      t(`Bỏ ${key}: chiêu này tự kích hoạt.`, `Remove ${key}: this skill fires on its own.`),
+    );
+  }
   const steps = Object.keys(tierMap).map(Number).sort((a, b) => a - b);
   if (members.length >= 2) {
     const expected = Array.from({ length: members.length - 1 }, (_, i) => i + 2);

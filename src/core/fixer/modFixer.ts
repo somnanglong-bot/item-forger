@@ -53,7 +53,7 @@ import {
   readUpgradeYears,
 } from '../generators/mainJs';
 import { bytesToBase64, dumpYaml } from '../generators/modGenerator';
-import { readSkillShape, rebalanceEntry } from '../validator/balance';
+import { misplacedEvilKeys, readSkillShape, rebalanceEntry } from '../validator/balance';
 import { inspectMainJsAst } from '../validator/mainJsAst';
 import { parseValidatorLog, validateModFiles } from '../validator/modValidator';
 
@@ -323,6 +323,12 @@ function normalizeEntry(
   // Pills, herbs, vehicles and other kinds follow rules this tool does not know.
   if (entry.type !== 'artifact' && entry.type !== 'technique') return entry;
 
+  const evilKeys = misplacedEvilKeys(entry);
+  if (evilKeys.length > 0) {
+    entry.tag = [entry.tag ?? []].flat().concat('demonic');
+    log('structure', t(`${entryId}: thêm tag demonic vì chiêu có ${evilKeys.join(', ')}.`, `${entryId}: added the demonic tag because the skill has ${evilKeys.join(', ')}.`));
+  }
+
   const rawGrade = Number(entry.grade_level);
   const grade = Math.min(8, Math.max(1, Math.round(rawGrade) || 1));
   if (entry.grade_level !== grade) {
@@ -484,6 +490,7 @@ function entryToItemDraft(entry: Entry, modId: string): ItemDraft {
     skill.skill_power = Number(rawSkill.skill_power) || 0;
     skill.fee = Number(rawSkill.fee) || 0;
     skill.cooldown = Number(rawSkill.cooldown) || 0;
+    skill.charge = rawSkill.charge === undefined ? '' : String(rawSkill.charge);
     skill.burn = rawSkill.burn === undefined ? '' : String(rawSkill.burn);
     skill.scope = text(rawSkill.scope) as ItemDraft['skill']['scope'];
     const effect = Array.isArray(rawSkill.effects) ? rawSkill.effects[0] : rawSkill.effects;

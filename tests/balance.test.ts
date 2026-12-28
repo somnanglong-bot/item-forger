@@ -46,6 +46,7 @@ describe('limits of the game', () => {
     expect(skillPowerRange(hit({ cooldown: 1 }))).toEqual({ min: 0.9, max: 1.15 });
     expect(skillPowerRange(hit({ cooldown: 1, scope: 'all' })).max).toBe(0.69);
     expect(skillPowerRange(hit({ skillType: 'healing' }))).toEqual({ min: 0.9, max: 1.15 });
+    expect(skillPowerRange(hit({ cooldown: 1, gainsIntent: true }))).toEqual({ min: 0.9, max: 1.5 });
   });
 
   it('gives the known fee range at grade 1 and higher fees at higher grades', () => {

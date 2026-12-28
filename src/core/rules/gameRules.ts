@@ -528,6 +528,30 @@ export interface SkillShape {
   cooldown: number;
   scope: string;
   effects: EffectShape[];
+  /** The skill gains demonic intent on use, which allows more power. */
+  gainsIntent?: boolean;
+}
+
+/** A skill with `charge` may be this much stronger than others (`path.NAP_UY`). */
+const INTENT_POWER_BONUS = 1.3;
+
+const skillPowerCeiling = (skill: SkillShape) => QUALITY_BAND.max * (skill.gainsIntent ? INTENT_POWER_BONUS : 1);
+
+/** Tags that make an item belong to the evil path. */
+export const EVIL_TAGS = ['demonic', 'defiant', 'corpse', 'ghost', 'poison', 'joyful_union'];
+
+/** Skill keys about demonic intent. They only work on evil path items. */
+export const EVIL_SKILL_KEYS = ['charge', 'burn', 'demonize'];
+
+/** Corpse and soul familiars make an item evil without a tag. */
+export function isEvilItem(tags: string[], familiarKinds: string[]): boolean {
+  return tags.some((tag) => EVIL_TAGS.includes(tag)) || familiarKinds.some((kind) => kind === 'corpse' || kind === 'soul');
+}
+
+/** A number typed in an optional field, or undefined when it is blank, zero or not a number. */
+export function positiveOrBlank(value: string): number | undefined {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 const DOT_KINDS = new Set(['poison', 'burn', 'bleed']);
@@ -560,7 +584,7 @@ export function skillPowerRange(skill: SkillShape, looser = 1): Range {
   const cost = skillShapeCost(skill);
   return {
     min: roundNum(cost * QUALITY_BAND.min, 2),
-    max: roundNum(cost * QUALITY_BAND.max * looser, 2),
+    max: roundNum(cost * skillPowerCeiling(skill) * looser, 2),
   };
 }
 
@@ -591,7 +615,7 @@ export function fitSkillPower(value: number, skill: SkillShape): number {
   return roundNum(
     clampToRange(roundNum(value, 2), {
       min: Math.ceil(cost * QUALITY_BAND.min * 100 - 1e-6) / 100,
-      max: floorNum(cost * QUALITY_BAND.max, 2),
+      max: floorNum(cost * skillPowerCeiling(skill), 2),
     }),
     2,
   );
@@ -604,6 +628,7 @@ export function draftSkillShape(item: ItemDraft): SkillShape {
     skillType: skill.skill_type,
     cooldown: skill.cooldown,
     scope: skill.scope,
+    gainsIntent: positiveOrBlank(skill.charge) !== undefined,
     effects: skill.effectKind
       ? [{ kind: skill.effectKind, turns: effectTurns(skill.effectKind, skill.effectTurns), ratio: skill.effectRatio, chance: skill.effectChance }, ...extra]
       : extra,
@@ -835,6 +860,7 @@ export function createDefaultItem(index = 1): ItemDraft {
       skill_power: 0.68,
       fee: 1,
       cooldown: 0,
+      charge: '',
       burn: '',
       scope: '',
       effectKind: 'afterimage',

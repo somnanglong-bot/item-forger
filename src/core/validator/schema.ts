@@ -255,6 +255,10 @@ export const CONTENT_SCHEMA = {
           "type": "integer",
           "minimum": 0
         },
+        "charge": {
+          "type": "number",
+          "minimum": 0
+        },
         "burn": {
           "type": "number",
           "minimum": 0

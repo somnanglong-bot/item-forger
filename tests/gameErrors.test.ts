@@ -117,6 +117,31 @@ describe('errors reported by the game', () => {
     expect(entryOf(report.fixedFiles, setPath)).toEqual(entryOf(files, setPath));
   });
 
+  it('writes demonic intent gained per use on an evil item', async () => {
+    const base = item();
+    const evil = item({ grade: 3, tags: 'sword', skill: { ...base.skill, charge: '3', effectKind: '' } });
+    const path = `content/items/${evil.slug}.yaml`;
+    const { files } = generateModBundle(META, [evil]);
+    expect(entryOf(files, path).skills.charge).toBe(3);
+    expect(entryOf(files, path).tag).toEqual(['sword', 'demonic']);
+    expect(codes(files)).not.toContain('EVIL_ITEM_ONLY');
+
+    for (const change of [{ tags: 'ghost' }, { tags: 'sword', familiarKind: 'soul' as const }]) {
+      const already = generateModBundle(META, [{ ...evil, ...change }]).files;
+      expect(entryOf(already, path).tag).toEqual([change.tags]);
+      expect(codes(already)).not.toContain('EVIL_ITEM_ONLY');
+    }
+    const plain = generateModBundle(META, [{ ...evil, skill: { ...evil.skill, charge: '0' } }]).files;
+    expect(entryOf(plain, path).skills).not.toHaveProperty('charge');
+    expect(entryOf(plain, path).tag).toEqual(['sword']);
+
+    const broken = { ...files, [path]: files[path].replace(/\n *- demonic/, '') };
+    expect(codes(broken)).toContain('EVIL_ITEM_ONLY');
+    const report = await analyzeAndFixModZip(await zipOf(broken));
+    expect(entryOf(report.fixedFiles, path)).toEqual(entryOf(files, path));
+    expect(report.parsedItems[0].skill.charge).toBe('3');
+  });
+
   it('points at the other mod when the log names one', () => {
     const [issue] = parseValidatorLog('[demo]\nLỗi nội dung (bo.vi_du_u_anh_ma_trang bậc 3): Tàn ảnh giữ 1 lượt');
     expect(issue.code).toBe('LOG_OTHER_MOD');

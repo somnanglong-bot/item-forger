@@ -77,6 +77,9 @@ export interface BattleSkillDraft {
   skill_power: number;
   fee: number;
   cooldown: number;
+  /** Demonic intent gained per use (`charge`). */
+  charge: string;
+  /** Demonic intent spent per use (`burn`). */
   burn: string;
   scope: SkillScope;
   effectKind: SkillEffectKind;

@@ -41,7 +41,7 @@ import {
   soloPassiveLimit,
   standardSpiritualPower,
 } from '@/core/rules/gameRules';
-import { generateModBundle, parseMoreKeys } from '@/core/generators/modGenerator';
+import { generateModBundle, needsEvilTag, parseMoreKeys } from '@/core/generators/modGenerator';
 import { validateModFiles } from '@/core/validator/modValidator';
 import { processUploadedIcon } from '@/core/media/webpOptimizer';
 import type {
@@ -113,6 +113,7 @@ export function ForgeWorkspace() {
   const offScale = item.grade >= OFF_SCALE_GRADE;
   const budget = computePassiveBudget(item);
   const shape = draftSkillShape(item);
+  const addsEvilTag = needsEvilTag(item);
   const powerRange = skillPowerRange(shape);
   const fees = feeRange(item.grade, base.skillPower ?? item.skill.skill_power, shape);
   const moreKeysError = parseMoreKeys(item.moreKeysYaml).error;
@@ -738,7 +739,7 @@ export function ForgeWorkspace() {
             </Field>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Field
               label="skill_power"
               tip={t(
@@ -777,6 +778,22 @@ export function ForgeWorkspace() {
             </Field>
             <Field label="cooldown" tip={t('Số lượt chờ trước khi dùng lại.', 'Turns to wait before using the skill again.')}>
               <NumberInput value={item.skill.cooldown} onChange={(n) => patchSkill({ cooldown: Math.round(n) })} />
+            </Field>
+            <Field
+              label={t('Nhập ma (charge)', 'Nhập ma (charge)')}
+              tip={t(
+                'Ma niệm tăng mỗi lần dùng chiêu, ví dụ 3. Chỉ nhân vật Tà đạo dùng được chiêu này. Cho phép skill_power cao hơn 30%. Để trống nếu không có.',
+                'Nhập ma: demonic intent (ma niệm) gained each time the skill is used, for example 3. Only evil path (Tà đạo) characters can use the skill. Allows 30% more skill_power. Leave blank for none.',
+              )}
+              hint={addsEvilTag ? t('tự thêm tag demonic', 'adds the demonic tag') : null}
+            >
+              <input
+                type="number"
+                min="0"
+                className="field-input font-mono"
+                value={item.skill.charge}
+                onChange={(e) => patchSkill({ charge: e.target.value })}
+              />
             </Field>
             <Field
               label={t('Đốt ma niệm (burn)', 'Burn ma niệm (burn)')}

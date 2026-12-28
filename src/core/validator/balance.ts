@@ -3,6 +3,8 @@ import { t } from '../i18n';
 import {
   COMBO_FORBIDDEN_KEYS,
   EFFECT_STATUSES,
+  EVIL_SKILL_KEYS,
+  EVIL_TAGS,
   FIXED_EFFECT_TURNS,
   HEIRLOOM,
   OFF_SCALE_GRADE,
@@ -16,6 +18,7 @@ import {
   feeRange,
   fitPassives,
   fitSkillPower,
+  isEvilItem,
   itemRole,
   measurePassives,
   mindArtSpeedLimit,
@@ -57,6 +60,7 @@ export function readSkillShape(skill: Entry): SkillShape {
     skillType: String(type ?? 'attack'),
     cooldown: num(skill.cooldown),
     scope: String(skill.scope ?? ''),
+    gainsIntent: num(skill.charge) > 0,
     effects: listOf(skill.effects).map((e) => ({
       kind: String(e.kind ?? ''),
       turns: e.turns === undefined ? 1 : num(e.turns),
@@ -99,12 +103,29 @@ function checkEffects(skills: Entry[], fail: Fail): void {
   }
 }
 
+/** Demonic intent keys used by the skills of an item that is not on the evil path. */
+export function misplacedEvilKeys(entry: Entry): string[] {
+  const tags = (Array.isArray(entry.tag) ? entry.tag : [entry.tag]).map(String);
+  const familiars = (Array.isArray(entry.familiar) ? entry.familiar : [entry.familiar]).map((f) => String(asObject(f)?.type ?? f));
+  if (!isGearType(entry) || isEvilItem(tags, familiars)) return [];
+  return EVIL_SKILL_KEYS.filter((key) => listOf(entry.skills).some((skill) => key in skill));
+}
+
 /** Rules that make the game drop an item or ignore part of it, at any grade. */
 export function checkItemRules(entry: Entry, file: string): ValidatorIssue[] {
   const issues: ValidatorIssue[] = [];
   const skills = listOf(entry.skills);
   const fail = failInto(issues, file, String(entry.id));
   checkEffects(skills, fail);
+
+  const evilKeys = misplacedEvilKeys(entry);
+  if (evilKeys.length > 0) {
+    fail(
+      'EVIL_ITEM_ONLY',
+      t(`${evilKeys.join(', ')} chỉ dùng cho vật phẩm Tà đạo.`, `${evilKeys.join(', ')} only works on evil path items.`),
+      t(`Thêm một tag tà: ${EVIL_TAGS.join(', ')}.`, `Add an evil tag: ${EVIL_TAGS.join(', ')}.`),
+    );
+  }
 
   const isTreasure = entry.type === 'artifact' && skills.length === 0;
   const unusable = isTreasure || !isGearType(entry) ? [] : TREASURE_FAMILIAR_KEYS.filter((key) => listOf(entry.familiar).some((f) => key in f));

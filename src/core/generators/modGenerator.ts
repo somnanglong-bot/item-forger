@@ -18,6 +18,9 @@ import {
   computeUpgradeStages,
   effectTurns,
   extraEffects,
+  hasSkill,
+  isEvilItem,
+  positiveOrBlank,
   roleOfDraft,
   roundNum,
   sanitizeSlug,
@@ -107,8 +110,8 @@ function buildSkill(item: ItemDraft, stage: StageRow, source: Entry): Entry {
   // An imported skill may rely on the game's defaults; do not write what the author left out.
   const imported = item.sourceEntry?.skills !== undefined;
   for (const key of ['fee', 'cooldown']) if (imported && source[key] === undefined && !out[key]) delete out[key];
-  const burn = Number(skill.burn);
-  put(out, 'burn', skill.burn.trim() !== '' && Number.isFinite(burn) && burn > 0 ? burn : undefined);
+  put(out, 'charge', positiveOrBlank(skill.charge));
+  put(out, 'burn', positiveOrBlank(skill.burn));
   put(out, 'scope', skill.scope || undefined);
 
   const more = extraEffects(item);
@@ -153,12 +156,21 @@ export interface BuiltStage {
   i18n: Record<string, Entry>;
 }
 
+const tagList = (item: ItemDraft) => item.tags.split(',').map((x) => sanitizeSlug(x, '')).filter(Boolean);
+
+/** Skills that gain or spend demonic intent only work on evil path items. */
+export function needsEvilTag(item: ItemDraft, tags = tagList(item)): boolean {
+  const usesIntent = positiveOrBlank(item.skill.charge) !== undefined || positiveOrBlank(item.skill.burn) !== undefined;
+  return hasSkill(item) && usesIntent && !isEvilItem(tags, [item.familiarKind]);
+}
+
 export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug): BuiltStage[] {
   const safeMod = sanitizeSlug(meta.id, 'vi_du');
   const safeSlug = sanitizeSlug(slug, 'vat_pham');
   const source = item.sourceEntry ?? {};
   const extraKeys = parseMoreKeys(item.moreKeysYaml).keys;
-  const tags = item.tags.split(',').map((x) => sanitizeSlug(x, '')).filter(Boolean);
+  const tags = tagList(item);
+  if (needsEvilTag(item, tags)) tags.push('demonic');
   const baseName = item.name.trim() || safeSlug;
 
   return computeUpgradeStages(safeMod, item, safeSlug).map((stage, idx) => {
@@ -186,8 +198,8 @@ export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug
     put(entry, 'spiritual_power', stage.spiritualPower > 0 ? stage.spiritualPower : undefined);
     put(entry, 'passives', buildPassives(stage, asObject(source.passives)));
 
-    const hasSkill = stage.skillPower !== null;
-    if (hasSkill) {
+    const withSkill = stage.skillPower !== null;
+    if (withSkill) {
       const list = Array.isArray(source.skills) ? source.skills : null;
       const built = buildSkill(item, stage, asObject(list ? list[0] : source.skills));
       entry.skills = list ? [built, ...list.slice(1)] : built;
@@ -209,7 +221,7 @@ export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug
     const skillNameKey = Array.isArray(entry.skills) ? 'skills.0.name' : 'skills.name';
     delete translated['skills.name'];
     delete translated['skills.0.name'];
-    if (hasSkill) translated[skillNameKey] = item.skill.name.trim();
+    if (withSkill) translated[skillNameKey] = item.skill.name.trim();
     const i18n: Record<string, Entry> = { [stage.fullId]: translated };
 
     let recipe: Entry | null = null;

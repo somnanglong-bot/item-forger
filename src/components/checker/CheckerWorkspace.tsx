@@ -12,6 +12,7 @@ import {
 import { useForgeStore } from '@/store/useForgeStore';
 import { analyzeAndFixModZip, computeLineDiff, createDemoBrokenMod } from '@/core/fixer/modFixer';
 import { downloadZip } from '@/core/download';
+import { confirmDialog } from '@/core/dialog';
 import { type Text, pick, t } from '@/core/i18n';
 import type { FixChangeLog, FixReport } from '@/core/types';
 import { IssueList } from '../ui/IssueList';
@@ -237,9 +238,9 @@ Lỗi nội dung (items/...yaml): có mục thiếu id`}
                         'This mod has no artifact or technique with English keys to edit.',
                       )
                 }
-                onClick={() => {
+                onClick={async () => {
                   const question = t('Mở mod này sẽ thay các vật phẩm đang soạn. Tiếp tục?', 'Opening this mod replaces the items you are working on. Continue?');
-                  if (window.confirm(question)) loadFixedModIntoForge(report);
+                  if (await confirmDialog(question)) loadFixedModIntoForge(report);
                 }}
                 className="disabled:opacity-40 inline-flex items-center gap-1.5 rounded-lg border border-ink/20 bg-paper-card px-3 py-2 text-xs font-semibold text-ink hover:bg-white"
               >

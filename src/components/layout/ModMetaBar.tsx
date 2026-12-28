@@ -4,6 +4,7 @@ import { sanitizeSlug } from '@/core/rules/gameRules';
 import { generateModBundle } from '@/core/generators/modGenerator';
 import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
+import { confirmDialog } from '@/core/dialog';
 import { Field } from '../ui/Field';
 import { NumberInput } from '../ui/NumberInput';
 import type { WorkspaceTab } from '@/core/types';
@@ -76,8 +77,8 @@ export function ModMetaBar() {
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (window.confirm(t('Xóa toàn bộ bản nháp và bắt đầu lại?', 'Delete all drafts and start over?'))) resetAll();
+              onClick={async () => {
+                if (await confirmDialog(t('Xóa toàn bộ bản nháp và bắt đầu lại?', 'Delete all drafts and start over?'))) resetAll();
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-border-warm bg-paper-card px-2.5 py-2 text-xs font-medium text-ink-muted hover:border-vermilion hover:text-vermilion"
               title={t('Xóa toàn bộ bản nháp', 'Delete all drafts')}

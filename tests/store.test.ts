@@ -52,10 +52,31 @@ describe('drafts', () => {
     expect(validateModFiles(files).filter((i) => i.severity !== 'info')).toEqual([]);
   });
 
+  it('adds a mind art that unlocks ghosts and stays within the limits at every grade', () => {
+    store().addItem('mind_art');
+    const { items, meta } = store();
+    const added = { ...items[1], upgrades: 5 };
+    const files = generateModBundle(meta, [added]).files;
+    const [entry] = yaml.load(files[`content/items/${added.slug}.yaml`]) as Record<string, unknown>[];
+    expect(entry).toMatchObject({
+      type: 'technique',
+      familiar: { type: 'soul' },
+      tag: ['familiar', 'ghost'],
+      spiritual_power: 1.15,
+      passives: { cultivation_speed: 0.12, tested_stat: { divine_sense: 1 } },
+    });
+    expect(entry.familiar).toEqual({ type: 'soul' });
+    expect(entry).not.toHaveProperty('skills');
+    expect(validateModFiles(files).filter((i) => i.severity !== 'info')).toEqual([]);
+  });
+
   it('takes a saved artifact without a skill for a treasure', () => {
-    const { isTreasure: _, ...old } = store().items[0];
-    const open = (name: string) => upgradeSavedData({ items: [{ ...old, skill: { ...old.skill, name } } as never] }).items![0].isTreasure;
-    expect([open(''), open('Trảm')]).toEqual([true, false]);
+    const { noSkill: _, ...old } = store().items[0];
+    const open = (name: string, more = {}) =>
+      upgradeSavedData({ items: [{ ...old, ...more, skill: { ...old.skill, name } } as never] }).items![0];
+    expect([open('').noSkill, open('Trảm').noSkill]).toEqual([true, false]);
+    expect(open('Trảm', { isTreasure: true })).toMatchObject({ noSkill: true });
+    expect(open('Trảm', { isTreasure: true })).not.toHaveProperty('isTreasure');
   });
 
   it('opens drafts saved by the first version', () => {

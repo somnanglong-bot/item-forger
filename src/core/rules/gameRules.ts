@@ -111,12 +111,17 @@ export const WEAPON_KINDS: Array<{ value: WeaponKind; label: Text }> = [
 
 export const FAMILIAR_KINDS: Array<{ value: FamiliarKind; label: Text }> = [
   { value: '', label: { vi: 'Không (None)', en: 'None' } },
-  { value: 'soul', label: { vi: 'Hồn (soul — Luyện Hồn Quyết −20%)', en: 'soul (Luyện Hồn Quyết, −20%)' } },
-  { value: 'puppet', label: { vi: 'Khôi Lỗi (puppet — untested)', en: 'puppet (untested)' } },
-  { value: 'corpse', label: { vi: 'Thi Khôi (corpse — untested)', en: 'corpse (untested)' } },
-  { value: 'beast', label: { vi: 'Linh Thú (beast — untested)', en: 'beast (untested)' } },
-  { value: 'gu', label: { vi: 'Cổ Trùng (gu — untested)', en: 'gu (untested)' } },
+  { value: 'soul', label: { vi: 'Quỷ hồn (soul, luyện hồn)', en: 'soul: ghosts (luyện hồn)' } },
+  { value: 'puppet', label: { vi: 'Khôi lỗi (puppet, phục chế)', en: 'puppet (khôi lỗi)' } },
+  { value: 'corpse', label: { vi: 'Thi khôi (corpse, luyện thi)', en: 'corpse (luyện thi)' } },
+  { value: 'beast', label: { vi: 'Yêu thú (beast)', en: 'beast' } },
+  { value: 'gu', label: { vi: 'Cổ trùng (gu)', en: 'gu (insects)' } },
 ];
+
+/** `FAMILIAR_TECHNIQUE_DISCOUNT`: how much cheaper a mind art makes familiars of its kind. It is set by the grade, not by the mod. */
+export function mindArtFamiliarDiscount(gradeNumber: number): number {
+  return [0, 0.1, 0.2, 0.3][Math.min(gradeNumber, 4) - 1] ?? 0;
+}
 
 export interface PassiveSpec {
   key: PassiveKey;
@@ -312,7 +317,7 @@ export function itemRole(type: ItemCategory, hasSkill: boolean): ItemRole {
 }
 
 export function hasSkill(item: ItemDraft): boolean {
-  return !(item.type === 'artifact' && item.isTreasure) && item.skill.name.trim().length > 0;
+  return !item.noSkill && item.skill.name.trim().length > 0;
 }
 
 export function roleOfDraft(item: ItemDraft): ItemRole {
@@ -822,7 +827,7 @@ export function createDefaultTreasure(index: number): ItemDraft {
   const info = getGradeInfo(2);
   return {
     ...base,
-    isTreasure: true,
+    noSkill: true,
     slug: `bao_vat_${index}`,
     name: `Bảo Vật ${index}`,
     description: 'Miếng ngọc bội đeo sát người, linh khí thu liễm không lộ ra ngoài.',
@@ -840,11 +845,30 @@ export function createDefaultTreasure(index: number): ItemDraft {
   };
 }
 
+/** A new tâm pháp: a technique without a skill. It starts as the kind that lets the player refine and field ghosts. */
+export function createDefaultMindArt(index: number): ItemDraft {
+  const base = createDefaultTreasure(index);
+  return {
+    ...base,
+    type: 'technique',
+    slug: `tam_phap_${index}`,
+    name: `Tâm Pháp ${index}`,
+    description: 'Tâm pháp dưỡng thần thức, giúp người tu gọi và giữ quỷ hồn bên mình.',
+    hint: 'Tâm pháp tu tiên rèn từ Item Forge.',
+    shape: ['XX', 'XX'],
+    tags: 'familiar, ghost',
+    familiarKind: 'soul',
+    spiritualPower: '1.15',
+    passives: { ...base.passives, concealment: '', cultivation_speed: '0.12' },
+    testedStats: { ...base.testedStats, divine_sense: '1' },
+  };
+}
+
 export function createDefaultItem(index = 1): ItemDraft {
   return {
     uid: newUid(),
     type: 'artifact',
-    isTreasure: false,
+    noSkill: false,
     slug: index === 1 ? 'thanh_phong_kiem' : `phap_khi_${index}`,
     name: index === 1 ? 'Thanh Phong Kiếm' : `Pháp Khí ${index}`,
     description:

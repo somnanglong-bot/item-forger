@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useForgeStore } from '@/store/useForgeStore';
-import { pick, t } from '@/core/i18n';
+import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
 import {
   DETONATE_STATUSES,
@@ -34,6 +34,9 @@ import {
   feeRange,
   getGradeInfo,
   hasSkill,
+  itemRole,
+  mindArtFamiliarDiscount,
+  type ItemRole,
   roleOfDraft,
   roundNum,
   sanitizeSlug,
@@ -49,7 +52,6 @@ import type {
   DetonateStatus,
   ElementKind,
   FamiliarKind,
-  ItemCategory,
   ItemDraft,
   SkillScope,
   SkillType,
@@ -65,6 +67,13 @@ const gradeName = (grade: number) => t(getGradeInfo(grade).viName, getGradeInfo(
 
 const outside = (value: number, range: { min: number; max: number }) =>
   value > range.max + 0.005 || value < range.min - 0.005;
+
+const ROLE_NAMES: Record<ItemRole, Text> = {
+  magic_tool: { vi: 'pháp khí', en: 'pháp khí' },
+  treasure: { vi: 'bảo vật', en: 'bảo vật' },
+  battle_art: { vi: 'đấu pháp', en: 'đấu pháp' },
+  mind_art: { vi: 'tâm pháp', en: 'tâm pháp' },
+};
 
 export function ForgeWorkspace() {
   const {
@@ -190,8 +199,22 @@ export function ForgeWorkspace() {
     }
   };
 
-  const handleTypeChange = (kind: ItemCategory | 'treasure') =>
-    patch({ type: kind === 'treasure' ? 'artifact' : kind, isTreasure: kind === 'treasure' });
+  const wantedRole = itemRole(item.type, !item.noSkill);
+
+  const handleRoleChange = (next: ItemRole) =>
+    patch({
+      type: next === 'treasure' || next === 'magic_tool' ? 'artifact' : 'technique',
+      noSkill: next === 'treasure' || next === 'mind_art',
+    });
+
+  const discount = Math.round((role === 'treasure' ? 0.1 : mindArtFamiliarDiscount(item.grade)) * 100);
+  const familiarHint = !item.familiarKind
+    ? null
+    : role === 'mind_art'
+      ? t(`mở loại này, ngự lực −${discount}%`, `unlocks this kind, control cost −${discount}%`)
+      : role === 'treasure'
+        ? t(`ngự lực −${discount}%, không mở loại`, `control cost −${discount}%, does not unlock the kind`)
+        : t('có chiêu nên không mở loại, không giảm ngự lực', 'with a skill it neither unlocks the kind nor lowers the cost');
 
   const handleFamiliarChange = (familiarKind: FamiliarKind) => {
     const tags = item.tags.split(',').map((x) => x.trim()).filter(Boolean);
@@ -233,6 +256,13 @@ export function ForgeWorkspace() {
               </button>
               <button
                 type="button"
+                onClick={() => addItem('mind_art')}
+                className="inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
+              >
+                <Plus className="h-3.5 w-3.5" /> {t('Thêm tâm pháp', 'Add tâm pháp')}
+              </button>
+              <button
+                type="button"
                 onClick={() => duplicateItem(item.uid)}
                 className="inline-flex items-center gap-1 rounded-md border border-border-warm bg-paper px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-ink"
               >
@@ -266,7 +296,7 @@ export function ForgeWorkspace() {
               >
                 <div>{it.name || it.slug}</div>
                 <div className="font-mono text-[10px] text-ink-muted">
-                  {t('Bậc', 'Grade')} {it.grade} ({gradeName(it.grade)}) · {roleOfDraft(it) === 'treasure' ? 'bảo vật' : it.type}
+                  {t('Bậc', 'Grade')} {it.grade} ({gradeName(it.grade)}) · {pick(ROLE_NAMES[roleOfDraft(it)])}
                 </div>
               </button>
             ))}
@@ -294,19 +324,24 @@ export function ForgeWorkspace() {
             <Field
               label={t('Loại', 'Type')}
               tip={t(
-                'Pháp khí có chiêu để đánh. Bảo vật không có chiêu, chỉ cho linh lực mỗi lượt và nội tại; trong file mod nó cũng là artifact. Technique là công pháp hoặc đấu pháp.',
-                'A magic weapon has a battle skill. A treasure (bảo vật) has none and gives spiritual power per turn and passives; in the mod file it is an artifact too. technique is a cultivation method or battle art.',
+                'Pháp khí và đấu pháp có chiêu để đánh. Bảo vật và tâm pháp không có chiêu, chỉ cho linh lực mỗi lượt và nội tại. Tâm pháp còn mở được một loại ngự linh, ví dụ quỷ hồn.',
+                'Magic weapons and battle arts have a battle skill. Treasures (bảo vật) and mind arts (tâm pháp) have none and give spiritual power per turn and passives. A mind art can also unlock one kind of familiar, such as ghosts.',
               )}
-              hint={item.type === 'artifact' && !item.isTreasure && !skillOn ? t('chưa có chiêu: game xem là bảo vật', 'no skill yet: the game treats it as a bảo vật') : null}
+              hint={
+                wantedRole === role
+                  ? null
+                  : t(`chưa có chiêu: game xem là ${ROLE_NAMES[role].vi}`, `no skill yet: the game treats it as a ${ROLE_NAMES[role].en}`)
+              }
             >
               <select
                 className="field-input"
-                value={item.type === 'artifact' && item.isTreasure ? 'treasure' : item.type}
-                onChange={(e) => handleTypeChange(e.target.value as ItemCategory | 'treasure')}
+                value={wantedRole}
+                onChange={(e) => handleRoleChange(e.target.value as ItemRole)}
               >
-                <option value="artifact">{t('Pháp khí (artifact)', 'Magic weapon (artifact)')}</option>
+                <option value="magic_tool">{t('Pháp khí (artifact có chiêu)', 'Pháp khí: weapon (artifact with a skill)')}</option>
                 <option value="treasure">{t('Bảo vật (artifact không chiêu)', 'Bảo vật: treasure (artifact, no skill)')}</option>
-                <option value="technique">{t('Công pháp (technique)', 'Technique (cong_phap)')}</option>
+                <option value="battle_art">{t('Đấu pháp (technique có chiêu)', 'Đấu pháp: battle art (technique with a skill)')}</option>
+                <option value="mind_art">{t('Tâm pháp (technique không chiêu)', 'Tâm pháp: mind art (technique, no skill)')}</option>
               </select>
             </Field>
             <Field
@@ -454,8 +489,8 @@ export function ForgeWorkspace() {
             >
               <select
                 className="field-input disabled:bg-paper-muted disabled:text-ink-muted"
-                disabled={item.type !== 'artifact' || item.isTreasure}
-                value={item.type === 'artifact' && !item.isTreasure ? item.weaponKind : ''}
+                disabled={wantedRole !== 'magic_tool'}
+                value={wantedRole === 'magic_tool' ? item.weaponKind : ''}
                 onChange={(e) => patch({ weaponKind: e.target.value as WeaponKind })}
               >
                 {WEAPON_KINDS.map((wk) => (
@@ -466,15 +501,13 @@ export function ForgeWorkspace() {
               </select>
             </Field>
             <Field
-              label={t('Ngự lực (familiar)', 'Familiar control (Ngự lực)')}
+              label={t('Ngự linh (familiar)', 'Familiar kind (Ngự linh)')}
               tip={t(
-                'Giảm chi phí ngự lực của một loại linh sủng. Luyện Hồn Quyết của game dùng soul, giảm 20%, kèm tag familiar và ghost. Các loại khác chưa được thử.',
-                'Lowers the control cost of one kind of familiar. The base technique Luyện Hồn Quyết uses soul and shows −20% in game. It also has the tags familiar and ghost. Other kinds are untested.',
+                'Tâm pháp mở loại ngự linh này để luyện và mang theo đánh, giảm ngự lực theo bậc. Bảo vật chỉ giảm ngự lực. Quỷ hồn cần thêm vật giữ hồn trong túi để luyện.',
+                'A mind art unlocks this kind, so the player can refine it and take it into battle, and lowers its control cost by grade. A treasure only lowers the cost. Refining ghosts also needs a soul-holding item in the bag.',
               )}
               hint={
-                item.familiarKind && role === 'magic_tool'
-                  ? t('không giảm chi phí khi vật phẩm có chiêu', 'no discount while the item has a skill')
-                  : null
+                familiarHint
               }
             >
               <select
@@ -722,7 +755,7 @@ export function ForgeWorkspace() {
         </section>
 
         {/* Battle skill */}
-        {!(item.type === 'artifact' && item.isTreasure) && (
+        {!item.noSkill && (
         <section className="studio-card space-y-3">
           <h2 className="border-b border-border-warm pb-2 text-base font-bold text-ink">
             {t('Chiêu thức (để trống tên nếu không có)', 'Battle skill (leave name blank for none)')}

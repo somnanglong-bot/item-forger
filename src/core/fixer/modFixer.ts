@@ -509,7 +509,7 @@ function entryToItemDraft(entry: Entry, modId: string): ItemDraft {
     ...base,
     uid: newUid(),
     type: entry.type === 'technique' ? 'technique' : 'artifact',
-    isTreasure: entry.type !== 'technique' && !isObject(rawSkill),
+    noSkill: !isObject(rawSkill),
     slug: sanitizeSlug(slug, 'vat_pham'),
     name: text(entry.name) || slug,
     description: text(entry.description),

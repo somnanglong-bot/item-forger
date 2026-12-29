@@ -15,6 +15,7 @@ import {
   DETONATE_STATUSES,
   autoScaleItemPassives,
   createDefaultItem,
+  createDefaultMindArt,
   createDefaultTreasure,
   newUid,
   uniqueSlug,
@@ -81,12 +82,20 @@ interface ForgeData {
   carried: CarriedPackage | null;
 }
 
+export type NewItemKind = 'item' | 'treasure' | 'mind_art';
+
+const NEW_ITEMS: Record<NewItemKind, (index: number) => ItemDraft> = {
+  item: createDefaultItem,
+  treasure: createDefaultTreasure,
+  mind_art: createDefaultMindArt,
+};
+
 interface ForgeStoreState extends ForgeData {
   setLang: (lang: Lang) => void;
   setActiveTab: (tab: WorkspaceTab) => void;
   updateMeta: (patch: Partial<ModMeta>) => void;
   selectItem: (uid: string) => void;
-  addItem: (kind?: 'treasure') => void;
+  addItem: (kind?: NewItemKind) => void;
   duplicateItem: (uid: string) => void;
   deleteItem: (uid: string) => void;
   updateItem: (uid: string, updater: (prev: ItemDraft) => ItemDraft) => void;
@@ -117,13 +126,14 @@ function freshData(): Omit<ForgeData, 'lang' | 'activeTab'> {
 /** Fills fields that drafts saved by older versions do not have. */
 export function upgradeSavedData(saved: Partial<ForgeData>): Partial<ForgeData> {
   const blank = createDefaultItem(2);
-  const items = (saved.items ?? []).map((item): ItemDraft => {
+  const items = (saved.items ?? []).map(({ isTreasure, ...item }: ItemDraft & { isTreasure?: boolean }): ItemDraft => {
     const skill = { ...blank.skill, ...item.skill };
     // Offered by older versions, unknown to the game
     if (skill.effectKind === 'stun' || skill.effectKind === 'shield') skill.effectKind = '';
     if (!(DETONATE_STATUSES as readonly string[]).includes(skill.detonateStatus)) skill.detonateStatus = 'bleed';
-    const isTreasure = item.isTreasure ?? (item.type === 'artifact' && !skill.name.trim());
-    return { ...blank, ...item, skill, isTreasure };
+    // `isTreasure` was the name of this field when only artifacts had it.
+    const noSkill = item.noSkill ?? ((item.type === 'artifact' && isTreasure) || !skill.name.trim());
+    return { ...blank, ...item, skill, noSkill };
   });
   const result: Partial<ForgeData> = { ...saved };
   if (items.length > 0) {
@@ -154,10 +164,9 @@ export const useForgeStore = create<ForgeStoreState>()(
 
       selectItem: (selectedUid) => setState({ selectedUid }),
 
-      addItem: (kind) =>
+      addItem: (kind = 'item') =>
         setState((s) => {
-          const create = kind === 'treasure' ? createDefaultTreasure : createDefaultItem;
-          const next = create(s.items.length + 1);
+          const next = NEW_ITEMS[kind](s.items.length + 1);
           next.slug = uniqueSlug(next.slug, s.items);
           return { items: [...s.items, next], selectedUid: next.uid };
         }),

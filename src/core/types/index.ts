@@ -100,8 +100,8 @@ export interface IconAsset {
 export interface ItemDraft {
   uid: string;
   type: ItemCategory;
-  /** An artifact meant to have no skill (bảo vật). The skill typed before stays in the draft but is not exported. */
-  isTreasure: boolean;
+  /** Meant to have no skill (bảo vật or tâm pháp). The skill typed before stays in the draft but is not exported. */
+  noSkill: boolean;
   slug: string;
   name: string;
   description: string;

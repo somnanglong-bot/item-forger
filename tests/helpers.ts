@@ -14,6 +14,7 @@ export function treasure(change: Partial<ItemDraft> = {}): ItemDraft {
   const base = createDefaultItem(1);
   return {
     ...base,
+    isTreasure: true,
     skill: { ...base.skill, name: '' },
     passives: { ...base.passives, spell_power: '' },
     ...change,

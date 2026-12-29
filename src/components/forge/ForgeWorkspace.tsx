@@ -190,6 +190,9 @@ export function ForgeWorkspace() {
     }
   };
 
+  const handleTypeChange = (kind: ItemCategory | 'treasure') =>
+    patch({ type: kind === 'treasure' ? 'artifact' : kind, isTreasure: kind === 'treasure' });
+
   const handleFamiliarChange = (familiarKind: FamiliarKind) => {
     const tags = item.tags.split(',').map((x) => x.trim()).filter(Boolean);
     if (familiarKind === 'soul') for (const tag of ['familiar', 'ghost']) if (!tags.includes(tag)) tags.push(tag);
@@ -213,13 +216,20 @@ export function ForgeWorkspace() {
             <h2 className="text-sm font-bold text-ink">
               {t('Vật phẩm trong mod', 'Items in this mod')} ({items.length})
             </h2>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={addItem}
+                onClick={() => addItem()}
                 className="inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
               >
                 <Plus className="h-3.5 w-3.5" /> {t('Thêm vật phẩm', 'Add item to mod')}
+              </button>
+              <button
+                type="button"
+                onClick={() => addItem('treasure')}
+                className="inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
+              >
+                <Plus className="h-3.5 w-3.5" /> {t('Thêm bảo vật', 'Add bảo vật')}
               </button>
               <button
                 type="button"
@@ -256,7 +266,7 @@ export function ForgeWorkspace() {
               >
                 <div>{it.name || it.slug}</div>
                 <div className="font-mono text-[10px] text-ink-muted">
-                  {t('Bậc', 'Grade')} {it.grade} ({gradeName(it.grade)}) · {it.type}
+                  {t('Bậc', 'Grade')} {it.grade} ({gradeName(it.grade)}) · {roleOfDraft(it) === 'treasure' ? 'bảo vật' : it.type}
                 </div>
               </button>
             ))}
@@ -284,17 +294,19 @@ export function ForgeWorkspace() {
             <Field
               label={t('Loại', 'Type')}
               tip={t(
-                'artifact là pháp khí hoặc bảo vật (phap_khi). technique là công pháp hoặc chiến kỹ (cong_phap).',
-                'artifact is a magic weapon or treasure (phap_khi). technique is a cultivation method or battle art (cong_phap).',
+                'Pháp khí có chiêu để đánh. Bảo vật không có chiêu, chỉ cho linh lực mỗi lượt và nội tại; trong file mod nó cũng là artifact. Technique là công pháp hoặc đấu pháp.',
+                'A magic weapon has a battle skill. A treasure (bảo vật) has none and gives spiritual power per turn and passives; in the mod file it is an artifact too. technique is a cultivation method or battle art.',
               )}
+              hint={item.type === 'artifact' && !item.isTreasure && !skillOn ? t('chưa có chiêu: game xem là bảo vật', 'no skill yet: the game treats it as a bảo vật') : null}
             >
               <select
                 className="field-input"
-                value={item.type}
-                onChange={(e) => patch({ type: e.target.value as ItemCategory })}
+                value={item.type === 'artifact' && item.isTreasure ? 'treasure' : item.type}
+                onChange={(e) => handleTypeChange(e.target.value as ItemCategory | 'treasure')}
               >
-                <option value="artifact">artifact (phap_khi)</option>
-                <option value="technique">technique (cong_phap)</option>
+                <option value="artifact">{t('Pháp khí (artifact)', 'Magic weapon (artifact)')}</option>
+                <option value="treasure">{t('Bảo vật (artifact không chiêu)', 'Bảo vật: treasure (artifact, no skill)')}</option>
+                <option value="technique">{t('Công pháp (technique)', 'Technique (cong_phap)')}</option>
               </select>
             </Field>
             <Field
@@ -436,14 +448,14 @@ export function ForgeWorkspace() {
             <Field
               label={t('Loại binh khí', 'Weapon kind')}
               tip={t(
-                'Chỉ dành cho artifact. Chiêu của vật phẩm nhận đặc tính chung của loại binh khí.',
-                'Artifacts only. Gives that weapon kind’s shared battle trait to its skills.',
+                'Chỉ dành cho pháp khí. Chiêu của vật phẩm nhận đặc tính chung của loại binh khí.',
+                'Magic weapons only. Gives that weapon kind’s shared battle trait to its skills.',
               )}
             >
               <select
                 className="field-input disabled:bg-paper-muted disabled:text-ink-muted"
-                disabled={item.type !== 'artifact'}
-                value={item.type === 'artifact' ? item.weaponKind : ''}
+                disabled={item.type !== 'artifact' || item.isTreasure}
+                value={item.type === 'artifact' && !item.isTreasure ? item.weaponKind : ''}
                 onChange={(e) => patch({ weaponKind: e.target.value as WeaponKind })}
               >
                 {WEAPON_KINDS.map((wk) => (
@@ -710,6 +722,7 @@ export function ForgeWorkspace() {
         </section>
 
         {/* Battle skill */}
+        {!(item.type === 'artifact' && item.isTreasure) && (
         <section className="studio-card space-y-3">
           <h2 className="border-b border-border-warm pb-2 text-base font-bold text-ink">
             {t('Chiêu thức (để trống tên nếu không có)', 'Battle skill (leave name blank for none)')}
@@ -895,6 +908,7 @@ export function ForgeWorkspace() {
             )}
           </div>
         </section>
+        )}
 
         {/* Upgrades */}
         <section className="studio-card space-y-3">

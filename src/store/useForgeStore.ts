@@ -15,6 +15,7 @@ import {
   DETONATE_STATUSES,
   autoScaleItemPassives,
   createDefaultItem,
+  createDefaultTreasure,
   newUid,
   uniqueSlug,
 } from '../core/rules/gameRules';
@@ -85,7 +86,7 @@ interface ForgeStoreState extends ForgeData {
   setActiveTab: (tab: WorkspaceTab) => void;
   updateMeta: (patch: Partial<ModMeta>) => void;
   selectItem: (uid: string) => void;
-  addItem: () => void;
+  addItem: (kind?: 'treasure') => void;
   duplicateItem: (uid: string) => void;
   deleteItem: (uid: string) => void;
   updateItem: (uid: string, updater: (prev: ItemDraft) => ItemDraft) => void;
@@ -121,7 +122,8 @@ export function upgradeSavedData(saved: Partial<ForgeData>): Partial<ForgeData> 
     // Offered by older versions, unknown to the game
     if (skill.effectKind === 'stun' || skill.effectKind === 'shield') skill.effectKind = '';
     if (!(DETONATE_STATUSES as readonly string[]).includes(skill.detonateStatus)) skill.detonateStatus = 'bleed';
-    return { ...blank, ...item, skill };
+    const isTreasure = item.isTreasure ?? (item.type === 'artifact' && !skill.name.trim());
+    return { ...blank, ...item, skill, isTreasure };
   });
   const result: Partial<ForgeData> = { ...saved };
   if (items.length > 0) {
@@ -152,9 +154,10 @@ export const useForgeStore = create<ForgeStoreState>()(
 
       selectItem: (selectedUid) => setState({ selectedUid }),
 
-      addItem: () =>
+      addItem: (kind) =>
         setState((s) => {
-          const next = createDefaultItem(s.items.length + 1);
+          const create = kind === 'treasure' ? createDefaultTreasure : createDefaultItem;
+          const next = create(s.items.length + 1);
           next.slug = uniqueSlug(next.slug, s.items);
           return { items: [...s.items, next], selectedUid: next.uid };
         }),

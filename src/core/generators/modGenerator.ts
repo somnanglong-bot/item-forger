@@ -188,7 +188,9 @@ export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug
       shape: item.shape.length > 0 ? item.shape : ['X'],
     };
     put(entry, 'tag', tags.length > 0 ? tags : undefined);
-    put(entry, 'weapon_kind', item.type === 'artifact' && item.weaponKind ? item.weaponKind : undefined);
+    // A weapon kind only affects skills, so a treasure gets none beyond what its author wrote.
+    const weaponKind = roleOfDraft(item) === 'treasure' ? source.weapon_kind : item.weaponKind || undefined;
+    put(entry, 'weapon_kind', item.type === 'artifact' ? weaponKind : undefined);
 
     // A list of familiar kinds is not shown in the form and stays as it is.
     if (!Array.isArray(source.familiar) || item.familiarKind) {

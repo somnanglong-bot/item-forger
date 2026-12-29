@@ -312,7 +312,7 @@ export function itemRole(type: ItemCategory, hasSkill: boolean): ItemRole {
 }
 
 export function hasSkill(item: ItemDraft): boolean {
-  return item.skill.name.trim().length > 0;
+  return !(item.type === 'artifact' && item.isTreasure) && item.skill.name.trim().length > 0;
 }
 
 export function roleOfDraft(item: ItemDraft): ItemRole {
@@ -816,10 +816,35 @@ export function newUid(): string {
   return `item_${Date.now().toString(36)}_${uidCounter}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+/** A new bảo vật: an artifact without a skill that gives spiritual power each turn and passives. */
+export function createDefaultTreasure(index: number): ItemDraft {
+  const base = createDefaultItem(index);
+  const info = getGradeInfo(2);
+  return {
+    ...base,
+    isTreasure: true,
+    slug: `bao_vat_${index}`,
+    name: `Bảo Vật ${index}`,
+    description: 'Miếng ngọc bội đeo sát người, linh khí thu liễm không lộ ra ngoài.',
+    hint: 'Bảo vật tu tiên rèn từ Item Forge.',
+    grade: info.grade,
+    realm: info.realm,
+    price: info.priceBase,
+    element: 'water',
+    shape: ['X'],
+    tags: 'artifact',
+    weaponKind: '',
+    spiritualPower: '0.7',
+    passives: { ...base.passives, spell_power: '', concealment: '10' },
+    skill: { ...base.skill, name: '' },
+  };
+}
+
 export function createDefaultItem(index = 1): ItemDraft {
   return {
     uid: newUid(),
     type: 'artifact',
+    isTreasure: false,
     slug: index === 1 ? 'thanh_phong_kiem' : `phap_khi_${index}`,
     name: index === 1 ? 'Thanh Phong Kiếm' : `Pháp Khí ${index}`,
     description:

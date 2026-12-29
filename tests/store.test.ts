@@ -1,5 +1,7 @@
+import yaml from 'js-yaml';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveSetMembers, listSetCandidates } from '../src/core/generators/modGenerator';
+import { generateModBundle, resolveSetMembers, listSetCandidates } from '../src/core/generators/modGenerator';
+import { validateModFiles } from '../src/core/validator/modValidator';
 import { upgradeSavedData, useForgeStore } from '../src/store/useForgeStore';
 
 vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, del: async () => {} }));
@@ -36,6 +38,24 @@ describe('drafts', () => {
     expect(store().setDraft.selectedItemIds).toEqual([`${b.uid}#0`]);
     store().deleteItem(b.uid);
     expect(store().setDraft.selectedItemIds).toEqual([]);
+  });
+
+  it('adds a treasure that is exported without a skill and within the limits', () => {
+    store().addItem('treasure');
+    const { items, meta } = store();
+    const added = items[1];
+    const files = generateModBundle(meta, [{ ...added, skill: { ...added.skill, name: 'Trảm' }, weaponKind: 'sword' }]).files;
+    const [entry] = yaml.load(files[`content/items/${added.slug}.yaml`]) as Record<string, unknown>[];
+    expect(entry).toMatchObject({ type: 'artifact', grade_level: 2, spiritual_power: 0.7, passives: { concealment: 10 } });
+    expect(entry).not.toHaveProperty('skills');
+    expect(entry).not.toHaveProperty('weapon_kind');
+    expect(validateModFiles(files).filter((i) => i.severity !== 'info')).toEqual([]);
+  });
+
+  it('takes a saved artifact without a skill for a treasure', () => {
+    const { isTreasure: _, ...old } = store().items[0];
+    const open = (name: string) => upgradeSavedData({ items: [{ ...old, skill: { ...old.skill, name } } as never] }).items![0].isTreasure;
+    expect([open(''), open('Trảm')]).toEqual([true, false]);
   });
 
   it('opens drafts saved by the first version', () => {

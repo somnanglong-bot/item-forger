@@ -31,6 +31,7 @@ import {
   DETONATE_STATUSES,
   EFFECT_STATUSES,
   FIXED_EFFECT_TURNS,
+  REFLECT_RATIO_MAX,
   TREASURE_FAMILIAR_KEYS,
   ELEMENTS,
   PASSIVE_SPECS,
@@ -215,7 +216,9 @@ function repairSkillEffects(skill: Entry): { effects: unknown; summary: string }
     if (!isObject(effect)) return effect;
     const turns = FIXED_EFFECT_TURNS[String(effect.kind)];
     const wrongTurns = turns !== undefined && effect.turns !== undefined && Number(effect.turns) !== turns;
-    return repairKinds(wrongTurns ? { ...effect, turns } : effect);
+    const tooStrong = effect.kind === 'reflect' && Number(effect.ratio) > REFLECT_RATIO_MAX;
+    if (!wrongTurns && !tooStrong) return repairKinds(effect);
+    return repairKinds({ ...effect, ...(wrongTurns ? { turns } : {}), ...(tooStrong ? { ratio: REFLECT_RATIO_MAX } : {}) });
   });
   const changed = after.filter((effect, i) => effect !== before[i]) as Entry[];
   if (changed.length === 0) return null;
@@ -492,6 +495,8 @@ function entryToItemDraft(entry: Entry, modId: string): ItemDraft {
     skill.cooldown = Number(rawSkill.cooldown) || 0;
     skill.charge = rawSkill.charge === undefined ? '' : String(rawSkill.charge);
     skill.burn = rawSkill.burn === undefined ? '' : String(rawSkill.burn);
+    skill.controlChance = rawSkill.controlChance === undefined ? '' : String(rawSkill.controlChance);
+    skill.controlTurns = rawSkill.controlTurns === undefined ? '' : String(rawSkill.controlTurns);
     skill.scope = text(rawSkill.scope) as ItemDraft['skill']['scope'];
     const effect = Array.isArray(rawSkill.effects) ? rawSkill.effects[0] : rawSkill.effects;
     if (isObject(effect)) {

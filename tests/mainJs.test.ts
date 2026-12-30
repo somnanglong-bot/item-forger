@@ -66,7 +66,7 @@ describe('generated main.js', () => {
     game.act('claim', { line: 0 });
     game.act('upgrade', { line: 0 });
     expect(run.nhanVat.tuiDo).toEqual({ 'item.demo_kiem': 0, 'item.demo_kiem_t2': 1 });
-    expect(run.nhanVat.linhThach).toBe(100 - (40 - 12));
+    expect(run.nhanVat.linhThach).toBe(100 - (70 - 15));
 
     run.nhanVat.linhThach = 1000;
     run.nam = 14;

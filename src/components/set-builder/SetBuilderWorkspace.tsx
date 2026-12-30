@@ -6,6 +6,8 @@ import { downloadZip } from '@/core/download';
 import {
   EFFECT_PRESETS,
   FIXED_EFFECT_TURNS,
+  REFLECT_RATIO_MAX,
+  effectHasRatio,
   effectTurns,
   type SkillShape,
   getGradeInfo,
@@ -309,7 +311,7 @@ export function SetBuilderWorkspace() {
                     updateSetDraft({
                       comboEffectKind: preset.kind,
                       comboEffectTurns: preset.turns,
-                      comboEffectRatio: preset.ratio,
+                      comboEffectRatio: preset.ratio ?? 0,
                       comboEffectChance: preset.chance,
                     });
                   }}
@@ -326,9 +328,16 @@ export function SetBuilderWorkspace() {
                   <Field label="turns">
                     <NumberInput min={1} max={FIXED_EFFECT_TURNS[setDraft.comboEffectKind]} value={effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns)} onChange={(n) => updateSetDraft({ comboEffectTurns: Math.round(n) })} />
                   </Field>
-                  <Field label="ratio">
-                    <NumberInput step={0.05} value={setDraft.comboEffectRatio} onChange={(comboEffectRatio) => updateSetDraft({ comboEffectRatio })} />
-                  </Field>
+                  {effectHasRatio(setDraft.comboEffectKind) && (
+                    <Field label="ratio">
+                      <NumberInput
+                        step={0.05}
+                        max={setDraft.comboEffectKind === 'reflect' ? REFLECT_RATIO_MAX : undefined}
+                        value={setDraft.comboEffectRatio}
+                        onChange={(comboEffectRatio) => updateSetDraft({ comboEffectRatio })}
+                      />
+                    </Field>
+                  )}
                   <Field label="chance">
                     <NumberInput step={0.05} max={1} value={setDraft.comboEffectChance} onChange={(comboEffectChance) => updateSetDraft({ comboEffectChance })} />
                   </Field>

@@ -14,7 +14,7 @@ const SWORD = `# my sword
   grade_level: 5
   realm: 3
   element: [metal, fire]
-  price: 60
+  price: 3200
   shape: [X, X]
   across_lives: true
   weapon_kind: sword

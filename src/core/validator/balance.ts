@@ -10,21 +10,27 @@ import {
   OFF_SCALE_GRADE,
   PASSIVE_SPECS,
   QUALITY_BAND,
+  REFLECT_RATIO_MAX,
   TESTED_STAT_SPECS,
   TREASURE_FAMILIAR_KEYS,
   type PassiveValues,
   type SkillShape,
   DEFAULT_MOMENTUM_STACKS,
+  clampToRange,
   feeRange,
   fitPassives,
   fitSkillPower,
+  getGradeInfo,
   isEvilItem,
+  isOverAnyLimit,
   itemRole,
   measurePassives,
   mindArtSpeedLimit,
   roundNum,
   setBudgetFraction,
+  skillExtras,
   skillPowerRange,
+  spellPowerLimit,
   standardSpiritualPower,
   suggestedFee,
 } from '../rules/gameRules';
@@ -61,6 +67,8 @@ export function readSkillShape(skill: Entry): SkillShape {
     cooldown: num(skill.cooldown),
     scope: String(skill.scope ?? ''),
     gainsIntent: num(skill.charge) > 0,
+    controlChance: skill.controlChance === undefined ? undefined : num(skill.controlChance),
+    ...skillExtras(skill),
     effects: listOf(skill.effects).map((e) => ({
       kind: String(e.kind ?? ''),
       turns: e.turns === undefined ? 1 : num(e.turns),
@@ -85,6 +93,20 @@ function checkEffects(skills: Entry[], fail: Fail): void {
         'EFFECT_TURNS',
         t(`${kind} có turns ${String(effect.turns)}, game chỉ nhận ${turns}.`, `${kind} has turns ${String(effect.turns)}; the game only accepts ${turns}.`),
         t(`Đặt turns: ${turns}.`, `Set turns: ${turns}.`),
+      );
+    }
+    if (kind === 'reflect' && num(effect.ratio) > REFLECT_RATIO_MAX) {
+      fail(
+        'REFLECT_RATIO',
+        t(`reflect có ratio ${String(effect.ratio)}, game chỉ nhận tối đa ${REFLECT_RATIO_MAX}.`, `reflect has ratio ${String(effect.ratio)}; the game accepts at most ${REFLECT_RATIO_MAX}.`),
+        t('Giảm ratio.', 'Lower the ratio.'),
+      );
+    }
+    if (kind === 'reflect' && effect.scope === 'allies') {
+      fail(
+        'REFLECT_SCOPE',
+        t('reflect chỉ dùng cho bản thân, không dùng scope: allies.', 'reflect only works on the user, not with scope: allies.'),
+        t('Bỏ scope của hiệu ứng.', 'Remove the scope of the effect.'),
       );
     }
     if (effect.kinds === undefined) continue;
@@ -148,15 +170,32 @@ function isGearType(entry: Entry): boolean {
 
 const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
 
-/** Checks an item against the game's balance ranges. Grade 8 is outside the scale and is skipped, as in the game. */
+/** Whether the price falls outside what the game uses at the grade. Items without a price are not for sale. */
+function isPriceOut(entry: Entry, grade: number): boolean {
+  const price = num(entry.price);
+  const { min, max } = getGradeInfo(grade).priceRange;
+  return entry.belongs_to === undefined && price > 0 && (price < min || price > max);
+}
+
+/** Checks an item against the game's balance ranges. Grade 8 is outside the scale: only its price is checked. */
 export function checkItemBalance(entry: Entry, file: string): ValidatorIssue[] {
   const issues: ValidatorIssue[] = [];
   const id = String(entry.id);
   const grade = num(entry.grade_level);
-  if (!isGearType(entry) || grade < 1 || grade >= OFF_SCALE_GRADE) return issues;
+  if (!isGearType(entry) || grade < 1 || grade > OFF_SCALE_GRADE) return issues;
 
   const warn = (code: string, message: string, fixHint?: string, severity: ValidatorIssue['severity'] = 'warning') =>
     issues.push({ id: `${code}_${file}_${id}_${issues.length}`, severity, file, code, message: `${id}: ${message}`, fixHint });
+
+  if (isPriceOut(entry, grade)) {
+    const { min, max } = getGradeInfo(grade).priceRange;
+    warn(
+      'PRICE_RANGE',
+      t(`giá ${num(entry.price)} nằm ngoài khung ${min} đến ${max} của bậc ${grade}.`, `price ${num(entry.price)} is outside ${min} to ${max}, the range of grade ${grade}.`),
+      t(`Giá thường gặp: ${getGradeInfo(grade).priceBase}.`, `The usual price is ${getGradeInfo(grade).priceBase}.`),
+    );
+  }
+  if (grade >= OFF_SCALE_GRADE) return issues;
 
   const heirloom = entry.belongs_to !== undefined;
   const skills = listOf(entry.skills);
@@ -190,6 +229,14 @@ export function checkItemBalance(entry: Entry, file: string): ValidatorIssue[] {
         `cultivation_speed vượt trần ${roundNum(mindArtSpeedLimit(grade), 3)} của công pháp bậc ${grade}.`,
         `cultivation_speed is above ${roundNum(mindArtSpeedLimit(grade), 3)}, the limit of a grade ${grade} technique.`,
       ),
+    );
+  }
+  if (budget.isOverSpell) {
+    const limit = spellPowerLimit(role, grade);
+    warn(
+      'SPELL_POWER_OVER',
+      t(`spell_power vượt ${limit}, mức cao nhất vật phẩm bậc ${grade} trong game có.`, `spell_power is above ${limit}, the most the game's grade ${grade} items have.`),
+      t(`Đặt spell_power tối đa ${limit}.`, `Set spell_power to ${limit} or less.`),
     );
   }
   if (budget.checkedByGame && budget.isUnderBudget && budget.usedFraction > 0) {
@@ -362,16 +409,26 @@ export function rebalanceEntry(entry: Entry, file: string, changes: FixChangeLog
   const log = (vi: string, en: string) =>
     changes.push({ file, category: 'balance', summary: `${id}: ${t(vi, en)}` });
 
+  if (isPriceOut(entry, grade)) {
+    next.price = clampToRange(num(entry.price), getGradeInfo(grade).priceRange);
+    log(`giá ${num(entry.price)} thành ${String(next.price)}.`, `price ${num(entry.price)} changed to ${String(next.price)}.`);
+  }
+  if (grade >= OFF_SCALE_GRADE) return next;
+
   if (entry.belongs_to === undefined) {
     const before = readPassives(entry.passives, entry.spiritual_power);
     const budget = measurePassives(role, grade, before);
-    if (budget.isOverBudget || budget.isOverSpeed) {
+    if (isOverAnyLimit(budget)) {
       const fitted = fitPassives(role, grade, before);
       writePassives(next, fitted);
       if (fitted.spiritualPower !== before.spiritualPower) next.spiritual_power = fitted.spiritualPower;
       log(
-        `hạ nội tại từ ${percent(budget.usedFraction)} về mức tối đa của bậc ${grade}.`,
-        `lowered passives from ${percent(budget.usedFraction)} to the grade ${grade} maximum.`,
+        budget.isOverBudget
+          ? `hạ nội tại từ ${percent(budget.usedFraction)} về mức tối đa của bậc ${grade}.`
+          : `hạ nội tại có trần riêng về mức tối đa của bậc ${grade}.`,
+        budget.isOverBudget
+          ? `lowered passives from ${percent(budget.usedFraction)} to the grade ${grade} maximum.`
+          : `lowered passives that have their own limit to the grade ${grade} maximum.`,
       );
     }
     if (role === 'mind_art' && before.spiritualPower > 0) {

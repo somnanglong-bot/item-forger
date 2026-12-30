@@ -7,6 +7,8 @@ The interface is available in English and Vietnamese (switch at the top right).
 ## Features
 
 1. **Forge items**
+   - Four item types: pháp khí and đấu pháp have a battle skill; bảo vật and tâm pháp have none and give spiritual power and passives. A tâm pháp can also unlock a familiar kind, such as ghosts for luyện hồn.
+   - Skills can gain ma niệm on each use (Nhập ma, `charge`). The export adds an evil tag when the item has none.
    - Several items per mod, a 5×5 meridian grid, icons shrunk to 128×128 `.webp`, and drafts saved in the browser.
    - Every field shows the limit the game applies. Passives and character stats share one budget per grade; `skill_power` depends on cooldown, targets and effects; `fee` depends on grade and power.
    - **Auto-balance** sets realm, price, fee, skill power and passives by grade. Turn it off to export exactly what you type.

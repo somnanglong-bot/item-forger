@@ -18,12 +18,14 @@ import {
   DETONATE_STATUSES,
   EFFECT_PRESETS,
   FIXED_EFFECT_TURNS,
+  effectHasRatio,
   effectTurns,
   ELEMENTS,
   FAMILIAR_KINDS,
   OFF_SCALE_GRADE,
   PASSIVE_SPECS,
   QUALITY_BAND,
+  REFLECT_RATIO_MAX,
   REALM_LABELS,
   TESTED_STAT_SPECS,
   WEAPON_KINDS,
@@ -33,7 +35,9 @@ import {
   draftSkillShape,
   feeRange,
   getGradeInfo,
+  hasOwnLimit,
   hasSkill,
+  isOverAnyLimit,
   itemRole,
   mindArtFamiliarDiscount,
   type ItemRole,
@@ -43,6 +47,7 @@ import {
   skillPowerRange,
   soloPassiveLimit,
   standardSpiritualPower,
+  usualCells,
 } from '@/core/rules/gameRules';
 import { generateModBundle, needsEvilTag, parseMoreKeys } from '@/core/generators/modGenerator';
 import { validateModFiles } from '@/core/validator/modValidator';
@@ -118,6 +123,8 @@ export function ForgeWorkspace() {
 
   const base = stages[0];
   const role = roleOfDraft(item);
+  const info = getGradeInfo(item.grade);
+  const cells = usualCells(role, item.grade);
   const skillOn = hasSkill(item);
   const offScale = item.grade >= OFF_SCALE_GRADE;
   const budget = computePassiveBudget(item);
@@ -127,7 +134,7 @@ export function ForgeWorkspace() {
   const fees = feeRange(item.grade, base.skillPower ?? item.skill.skill_power, shape);
   const moreKeysError = parseMoreKeys(item.moreKeysYaml).error;
   const statLimit = soloPassiveLimit(role, item.grade, 'tested_stat');
-  const trimmed = item.autoBalance && !offScale && (budget.isOverBudget || budget.isOverSpeed);
+  const trimmed = item.autoBalance && !offScale && (isOverAnyLimit(budget));
 
   const spiritStandard = standardSpiritualPower(role, item.grade);
   const spiritHint = offScale
@@ -226,7 +233,7 @@ export function ForgeWorkspace() {
     const preset = EFFECT_PRESETS.find((p) => p.kind === effectKind);
     patchSkill({
       effectKind,
-      ...(preset ? { effectTurns: preset.turns, effectRatio: preset.ratio, effectChance: preset.chance } : {}),
+      ...(preset ? { effectTurns: preset.turns, effectRatio: preset.ratio ?? 0, effectChance: preset.chance } : {}),
     });
   };
 
@@ -455,7 +462,12 @@ export function ForgeWorkspace() {
                 'Giá bằng linh thạch. Khi tắt cân bằng tự động, mỗi lần nâng cộng thêm đúng số này.',
                 'Price in spirit stones. With auto-balance off, each upgrade adds this amount again.',
               )}
-              hint={item.autoBalance ? t('đặt theo bậc', 'set by grade') : null}
+              bad={outside(base.price, info.priceRange)}
+              hint={
+                item.autoBalance
+                  ? t('đặt theo bậc', 'set by grade')
+                  : t(`${info.priceRange.min} đến ${info.priceRange.max}, thường ${info.priceBase}`, `${info.priceRange.min} to ${info.priceRange.max}, usually ${info.priceBase}`)
+              }
             >
               <NumberInput
                 value={item.autoBalance ? base.price : item.price}
@@ -535,6 +547,11 @@ export function ForgeWorkspace() {
               />
             </div>
             <MeridianGrid shape={item.shape} onChange={(next) => patch({ shape: next })} />
+            <p className="mt-1.5 text-[11px] text-ink-muted">
+              {t(`Thường gặp ở ${ROLE_NAMES[role].vi} bậc ${item.grade}: `, `Usual for a grade ${item.grade} ${ROLE_NAMES[role].en}: `)}
+              {cells.min === cells.max ? cells.min : t(`${cells.min} đến ${cells.max}`, `${cells.min} to ${cells.max}`)}{' '}
+              {t('ô', cells.max === 1 ? 'cell' : 'cells')}
+            </p>
           </div>
 
           {/* Icon */}
@@ -610,7 +627,7 @@ export function ForgeWorkspace() {
                       )}
               </p>
             </div>
-            {!offScale && (budget.isOverBudget || budget.isOverSpeed) && (
+            {!offScale && isOverAnyLimit(budget) && (
               <button
                 type="button"
                 onClick={autoScaleSelectedPassives}
@@ -679,7 +696,7 @@ export function ForgeWorkspace() {
 
             {PASSIVE_SPECS.map((spec) => {
               const limit = soloPassiveLimit(role, item.grade, spec.key);
-              const ownLimit = spec.key === 'cultivation_speed' && item.type === 'technique';
+              const ownLimit = hasOwnLimit(role, spec.key);
               return (
                 <Field
                   key={spec.key}
@@ -876,6 +893,41 @@ export function ForgeWorkspace() {
                 <option value="weakest">{t('weakest (đồng minh yếu nhất)', 'weakest (ally)')}</option>
               </select>
             </Field>
+            {item.skill.skill_type === 'crowd_control' && (
+              <>
+                <Field
+                  label={t('Tỷ lệ khống chế', 'controlChance (0–1)')}
+                  tip={t(
+                    'controlChance: tỷ lệ làm mục tiêu mất lượt. Vật phẩm trong game dùng 0.6 đến 0.8 cho một mục tiêu, 0.3 đến 0.4 khi đánh nhiều địch. Tỷ lệ thấp hơn cho phép skill_power cao hơn. Để trống thì game lấy theo cảnh giới.',
+                    'Chance to make the target lose its turn. The game’s items use 0.6 to 0.8 on one target and 0.3 to 0.4 on several. A lower chance allows more skill_power. Left blank, the game uses a chance by realm.',
+                  )}
+                >
+                  <input
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    className="field-input font-mono"
+                    value={item.skill.controlChance}
+                    onChange={(e) => patchSkill({ controlChance: e.target.value })}
+                  />
+                </Field>
+                <Field
+                  label={t('Số lượt khống chế', 'controlTurns')}
+                  tip={t('controlTurns: số lượt mục tiêu bị khống chế, thường 1, đôi khi 2.', 'Turns the target loses: usually 1, sometimes 2.')}
+                >
+                  <input
+                    type="number"
+                    min="1"
+                    max="2"
+                    step="1"
+                    className="field-input font-mono"
+                    value={item.skill.controlTurns}
+                    onChange={(e) => patchSkill({ controlTurns: e.target.value })}
+                  />
+                </Field>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3 rounded-lg border border-border-warm bg-paper p-3 sm:grid-cols-4">
@@ -883,8 +935,8 @@ export function ForgeWorkspace() {
               className="sm:col-span-2"
               label={t('Hiệu ứng', 'Effect kind')}
               tip={t(
-                'Chọn hiệu ứng sẽ điền turns, ratio và chance thường dùng. afterimage có trong vật phẩm gốc, hãy thử các loại khác trong game.',
-                'Picking one fills in typical turns, ratio and chance. afterimage (Lingering Echo) is in a base item; test others.',
+                'Chọn hiệu ứng sẽ điền turns, ratio và chance thường gặp trong vật phẩm của game.',
+                'Picking one fills in the turns, ratio and chance usual in the game’s items.',
               )}
             >
               <select
@@ -928,9 +980,16 @@ export function ForgeWorkspace() {
                 <Field label="turns" tip={t('Hiệu ứng kéo dài mấy lượt.', 'How many turns the effect lasts.')}>
                   <NumberInput min={1} max={FIXED_EFFECT_TURNS[item.skill.effectKind]} value={effectTurns(item.skill.effectKind, item.skill.effectTurns)} onChange={(n) => patchSkill({ effectTurns: Math.round(n) })} />
                 </Field>
-                <Field label="ratio" tip={t('Độ mạnh dạng thập phân: 0.3 là 30%.', 'Strength of the effect as a fraction: 0.3 is 30%.')}>
-                  <NumberInput step={0.05} value={item.skill.effectRatio} onChange={(effectRatio) => patchSkill({ effectRatio })} />
-                </Field>
+                {effectHasRatio(item.skill.effectKind) && (
+                  <Field label="ratio" tip={t('Độ mạnh dạng thập phân: 0.3 là 30%.', 'Strength of the effect as a fraction: 0.3 is 30%.')}>
+                    <NumberInput
+                      step={0.05}
+                      max={item.skill.effectKind === 'reflect' ? REFLECT_RATIO_MAX : undefined}
+                      value={item.skill.effectRatio}
+                      onChange={(effectRatio) => patchSkill({ effectRatio })}
+                    />
+                  </Field>
+                )}
                 <Field
                   label="chance (0–1)"
                   tip={t('Xác suất xảy ra: 1 là luôn luôn, 0.5 là một nửa số lần.', 'Probability the effect happens: 1 is always, 0.5 is half the time.')}

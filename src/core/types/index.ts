@@ -82,6 +82,9 @@ export interface BattleSkillDraft {
   /** Demonic intent spent per use (`burn`). */
   burn: string;
   scope: SkillScope;
+  /** Chance and length of the hold of a crowd_control skill. */
+  controlChance: string;
+  controlTurns: string;
   effectKind: SkillEffectKind;
   detonateStatus: DetonateStatus;
   effectTurns: number;

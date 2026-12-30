@@ -16,6 +16,7 @@ import {
   type StageRow,
   assignSlugs,
   computeUpgradeStages,
+  effectHasRatio,
   effectTurns,
   extraEffects,
   hasSkill,
@@ -113,6 +114,9 @@ function buildSkill(item: ItemDraft, stage: StageRow, source: Entry): Entry {
   put(out, 'charge', positiveOrBlank(skill.charge));
   put(out, 'burn', positiveOrBlank(skill.burn));
   put(out, 'scope', skill.scope || undefined);
+  const controls = skill.skill_type === 'crowd_control';
+  put(out, 'controlChance', controls ? positiveOrBlank(skill.controlChance) : undefined);
+  put(out, 'controlTurns', controls ? positiveOrBlank(skill.controlTurns) : undefined);
 
   const more = extraEffects(item);
   const sourceEffect = asObject(Array.isArray(source.effects) ? source.effects[0] : source.effects);
@@ -124,9 +128,9 @@ function buildSkill(item: ItemDraft, stage: StageRow, source: Entry): Entry {
       ratio: roundNum(skill.effectRatio, 3),
       chance: roundNum(Math.min(1, Math.max(0, skill.effectChance)), 3),
     };
-    if (sourceEffect.kind === skill.effectKind && sourceEffect.ratio === undefined && !skill.effectRatio) {
-      delete effect.ratio;
-    }
+    const sameEffect = sourceEffect.kind === skill.effectKind;
+    if (!effectHasRatio(skill.effectKind)) put(effect, 'ratio', sameEffect ? sourceEffect.ratio : undefined);
+    else if (sameEffect && sourceEffect.ratio === undefined && !skill.effectRatio) delete effect.ratio;
     if (skill.effectKind === 'detonate') {
       const kinds = Array.isArray(effect.kinds) ? effect.kinds : [];
       if (kinds[0] !== skill.detonateStatus) effect.kinds = [skill.detonateStatus];
@@ -365,7 +369,7 @@ export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCan
         {
           kind: setDraft.comboEffectKind,
           turns: effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns),
-          ratio: roundNum(setDraft.comboEffectRatio, 3),
+          ...(effectHasRatio(setDraft.comboEffectKind) ? { ratio: roundNum(setDraft.comboEffectRatio, 3) } : {}),
           chance: roundNum(Math.min(1, Math.max(0, setDraft.comboEffectChance)), 3),
         },
       ];

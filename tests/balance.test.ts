@@ -27,7 +27,7 @@ describe('limits of the game', () => {
     const limit = (key: Parameters<typeof soloPassiveLimit>[2]) => soloPassiveLimit('treasure', 1, key);
     expect(limit('max_hp')).toBe(0.04);
     expect(limit('body_guard')).toBe(0.02);
-    expect(limit('spell_power')).toBe(0.04);
+    expect(limit('spell_power')).toBe(0.02);
     expect(limit('cultivation_speed')).toBe(0.081);
     expect(limit('breakthrough')).toBe(0.04);
     expect(limit('concealment')).toBe(20.312);

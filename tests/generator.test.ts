@@ -29,10 +29,12 @@ describe('export', () => {
     expect(entry.name).toBe('Thanh Phong Kiếm');
   });
 
-  it('keeps a chance of 0', () => {
+  it('raises a chance the game would refuse and says so', () => {
     const draft = item({ slug: 'k' });
-    draft.skill = { ...draft.skill, effectChance: 0 };
-    expect(load(generateModBundle(META, [draft]).files['content/items/k.yaml']).skills.effects[0].chance).toBe(0);
+    draft.skill = { ...draft.skill, effects: [{ kind: 'bleed', turns: 2, ratio: 0.2, chance: 0 }] };
+    const { files, corrections } = generateModBundle(META, [draft]);
+    expect(load(files['content/items/k.yaml']).skills.effects[0].chance).toBe(0.25);
+    expect(corrections.map((c) => c.summary).join()).toContain('chance 0');
   });
 
   it('writes a valid script for names with quotes and backslashes', () => {

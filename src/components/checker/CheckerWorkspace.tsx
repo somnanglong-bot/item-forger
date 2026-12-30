@@ -32,7 +32,7 @@ export function CheckerWorkspace() {
   const [zipBuffer, setZipBuffer] = useState<Uint8Array | null>(null);
   const [zipFilename, setZipFilename] = useState('');
   const [validatorLog, setValidatorLog] = useState('');
-  const [rebalance, setRebalance] = useState(false);
+  const [rebalance, setRebalance] = useState(true);
   const [report, setReport] = useState<FixReport | null>(null);
   const [selectedFile, setSelectedFile] = useState('mod.yaml');
   const [viewMode, setViewMode] = useState<'fixed' | 'diff'>('diff');

@@ -18,7 +18,7 @@ const SWORD = `# my sword
   shape: [X, X]
   across_lives: true
   weapon_kind: sword
-  passives: { weapon_power: 0.1, max_hp: 0.01 }
+  passives: { weapon_power: { sword: 0.1 }, max_hp: 0.01 }
   skills:
     name: Trảm
     skill_type: attack
@@ -27,7 +27,7 @@ const SWORD = `# my sword
     cooldown: 1
     pierce: 0.2
     effects:
-      - { kind: detonate, turns: 1, ratio: 0.3, chance: 1, kinds: [poison] }
+      - { kind: detonate, turns: 1, ratio: 0.6, chance: 1, kinds: [poison] }
       - { kind: bleed, turns: 2, ratio: 0.1, chance: 0.5 }
 `;
 

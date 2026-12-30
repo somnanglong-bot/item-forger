@@ -2,7 +2,6 @@ import yaml from 'js-yaml';
 import JSZip from 'jszip';
 import type {
   CarriedPackage,
-  DetonateStatus,
   DiffLine,
   ElementKind,
   FixChangeLog,
@@ -27,24 +26,22 @@ import {
   usesVietnameseKeys,
 } from '../modFiles';
 import {
-  COMBO_FORBIDDEN_KEYS,
-  DETONATE_STATUSES,
-  EFFECT_STATUSES,
-  FIXED_EFFECT_TURNS,
-  REFLECT_RATIO_MAX,
-  TREASURE_FAMILIAR_KEYS,
   ELEMENTS,
   PASSIVE_SPECS,
   TESTED_STAT_SPECS,
   WEAPON_KINDS,
+  WEAPON_NAMES,
   createDefaultItem,
   getGradeInfo,
   newUid,
+  readSkillParts,
+  readSkillShape,
   roundNum,
   sanitizeSlug,
   skillShapeCost,
   suggestedFee,
 } from '../rules/gameRules';
+import { isLoose, schoolPassivesOf } from '../rules/skillRules';
 import {
   GENERATED_MARK,
   buildUpgradeCosts,
@@ -54,7 +51,7 @@ import {
   readUpgradeYears,
 } from '../generators/mainJs';
 import { bytesToBase64, dumpYaml } from '../generators/modGenerator';
-import { misplacedEvilKeys, readSkillShape, rebalanceEntry } from '../validator/balance';
+import { applyItemRules, applySetRules, fitSet, hardOnly, readPassives, rebalanceEntry } from '../validator/balance';
 import { inspectMainJsAst } from '../validator/mainJsAst';
 import { parseValidatorLog, validateModFiles } from '../validator/modValidator';
 
@@ -196,41 +193,6 @@ function guessPrefix(entry: Entry, path: string): string | null {
 }
 
 /** Keeps only the statuses the game accepts in `kinds`. Returns the same object when nothing is wrong. */
-function repairKinds(effect: Entry): Entry {
-  if (effect.kinds === undefined) return effect;
-  const allowed = EFFECT_STATUSES[String(effect.kind)];
-  if (!allowed) {
-    const { kinds: _, ...rest } = effect;
-    return rest;
-  }
-  const before = (Array.isArray(effect.kinds) ? effect.kinds : [effect.kinds]).map(String);
-  const kept = [...new Set(before)].filter((k) => allowed.includes(k));
-  if (kept.length === before.length) return effect;
-  return { ...effect, kinds: kept.length > 0 ? kept : [allowed[0]] };
-}
-
-/** Corrects effects the game rejects. Returns null when the skill is fine. */
-function repairSkillEffects(skill: Entry): { effects: unknown; summary: string } | null {
-  const before = Array.isArray(skill.effects) ? skill.effects : [skill.effects];
-  const after = before.map((effect) => {
-    if (!isObject(effect)) return effect;
-    const turns = FIXED_EFFECT_TURNS[String(effect.kind)];
-    const wrongTurns = turns !== undefined && effect.turns !== undefined && Number(effect.turns) !== turns;
-    const tooStrong = effect.kind === 'reflect' && Number(effect.ratio) > REFLECT_RATIO_MAX;
-    if (!wrongTurns && !tooStrong) return repairKinds(effect);
-    return repairKinds({ ...effect, ...(wrongTurns ? { turns } : {}), ...(tooStrong ? { ratio: REFLECT_RATIO_MAX } : {}) });
-  });
-  const changed = after.filter((effect, i) => effect !== before[i]) as Entry[];
-  if (changed.length === 0) return null;
-  const now = changed
-    .map((e) => `${String(e.kind)}, turns ${String(e.turns ?? 1)}${e.kinds === undefined ? '' : `, kinds ${String(e.kinds)}`}`)
-    .join('; ');
-  return {
-    effects: Array.isArray(skill.effects) ? after : after[0],
-    summary: t(`sửa hiệu ứng game không nhận (${now}).`, `corrected effects the game does not accept (${now}).`),
-  };
-}
-
 function normalizeEntry(
   raw: Entry,
   modId: string,
@@ -240,7 +202,7 @@ function normalizeEntry(
   log: (category: FixChangeLog['category'], summary: string) => void,
   renamed: Map<string, string>,
 ): Entry {
-  const entry: Entry = { ...raw };
+  let entry: Entry = { ...raw };
   const id = typeof entry.id === 'string' ? entry.id.trim() : '';
 
   if (!id) {
@@ -280,33 +242,7 @@ function normalizeEntry(
         log('set', t(`${entryId}: thêm mốc ${missing.join(', ')} còn thiếu trong set_tiers.`, `${entryId}: added the missing step ${missing.join(', ')} to set_tiers.`));
       }
     }
-    if (isObject(entry.set_tiers)) {
-      const tiers: Entry = { ...entry.set_tiers };
-      for (const [step, tier] of Object.entries(tiers)) {
-        if (!isObject(tier) || !tier.skills) continue;
-        const list = Array.isArray(tier.skills) ? tier.skills : [tier.skills];
-        const fixed = list.map((skill) => {
-          if (!isObject(skill)) return skill;
-          const repaired = repairSkillEffects(skill);
-          const extra = COMBO_FORBIDDEN_KEYS.filter((key) => key in skill);
-          if (!repaired && extra.length === 0) return skill;
-          const next: Entry = { ...skill };
-          if (repaired) {
-            next.effects = repaired.effects;
-            log('set', `${entryId} (${step}): ${repaired.summary}`);
-          }
-          for (const key of extra) delete next[key];
-          if (extra.length > 0) {
-            const keys = extra.join(', ');
-            log('set', t(`${entryId} (${step}): bỏ ${keys} của chiêu hợp kích.`, `${entryId} (${step}): removed ${keys} from the combo skill.`));
-          }
-          return next;
-        });
-        if (fixed.some((skill, i) => skill !== list[i])) tiers[step] = { ...tier, skills: Array.isArray(tier.skills) ? fixed : fixed[0] };
-      }
-      if (Object.keys(tiers).some((step) => tiers[step] !== (entry.set_tiers as Entry)[step])) entry.set_tiers = tiers;
-    }
-    return entry;
+    return applySetRules(entry, hardOnly((message) => log('set', `${entryId}: ${message}`)));
   }
   if (!entryId.startsWith('item.')) return entry;
 
@@ -325,12 +261,6 @@ function normalizeEntry(
   }
   // Pills, herbs, vehicles and other kinds follow rules this tool does not know.
   if (entry.type !== 'artifact' && entry.type !== 'technique') return entry;
-
-  const evilKeys = misplacedEvilKeys(entry);
-  if (evilKeys.length > 0) {
-    entry.tag = [entry.tag ?? []].flat().concat('demonic');
-    log('structure', t(`${entryId}: thêm tag demonic vì chiêu có ${evilKeys.join(', ')}.`, `${entryId}: added the demonic tag because the skill has ${evilKeys.join(', ')}.`));
-  }
 
   const rawGrade = Number(entry.grade_level);
   const grade = Math.min(8, Math.max(1, Math.round(rawGrade) || 1));
@@ -363,6 +293,8 @@ function normalizeEntry(
     log('structure', t(`${entryId}: thiếu shape, đặt thành một ô.`, `${entryId}: shape was missing, set to one cell.`));
   }
 
+  entry = applyItemRules(entry, hardOnly((message) => log('structure', `${entryId}: ${message}`)));
+
   const skills = Array.isArray(entry.skills) ? entry.skills : isObject(entry.skills) ? [entry.skills] : [];
   if (skills.length > 0) {
     let touched = false;
@@ -382,12 +314,6 @@ function normalizeEntry(
         skill.skill_type = 'attack';
         note('skill_type');
       }
-      const repaired = repairSkillEffects(skill);
-      if (repaired) {
-        skill.effects = repaired.effects;
-        touched = true;
-        log('structure', `${entryId}: ${repaired.summary}`);
-      }
       const shape = readSkillShape(skill);
       if (!(Number(skill.skill_power) > 0)) {
         skill.skill_power = roundNum(skillShapeCost(shape), 2);
@@ -402,25 +328,6 @@ function normalizeEntry(
     if (touched) entry.skills = Array.isArray(entry.skills) ? fixed : fixed[0];
   }
 
-  if (entry.type !== 'artifact' || skills.length > 0) {
-    const removed = new Set<string>();
-    const strip = (familiar: unknown) => {
-      if (!isObject(familiar)) return familiar;
-      const kept = { ...familiar };
-      for (const key of TREASURE_FAMILIAR_KEYS) {
-        if (!(key in kept)) continue;
-        delete kept[key];
-        removed.add(key);
-      }
-      return kept;
-    };
-    const familiar = Array.isArray(entry.familiar) ? entry.familiar.map(strip) : strip(entry.familiar);
-    if (removed.size > 0) {
-      entry.familiar = familiar;
-      const keys = [...removed].join(', ');
-      log('structure', t(`${entryId}: bỏ familiar.${keys}, chỉ có tác dụng trên artifact không có chiêu.`, `${entryId}: removed familiar.${keys}, which only works on artifacts without a skill.`));
-    }
-  }
   return entry;
 }
 
@@ -484,7 +391,7 @@ function entryToItemDraft(entry: Entry, modId: string): ItemDraft {
   for (const { key } of PASSIVE_SPECS) passives[key] = rawPassives[key] === undefined ? '' : String(rawPassives[key]);
   for (const { key } of TESTED_STAT_SPECS) testedStats[key] = rawStats[key] === undefined ? '' : String(rawStats[key]);
 
-  const skill = { ...base.skill, name: '', effectKind: '', cooldown: 0 };
+  const skill: ItemDraft['skill'] = { ...base.skill, name: '', effects: [], special: {}, cooldown: 0 };
   const rawSkill = Array.isArray(entry.skills) ? entry.skills[0] : entry.skills;
   if (isObject(rawSkill)) {
     const type = String(Array.isArray(rawSkill.skill_type) ? rawSkill.skill_type[0] : rawSkill.skill_type);
@@ -498,16 +405,11 @@ function entryToItemDraft(entry: Entry, modId: string): ItemDraft {
     skill.controlChance = rawSkill.controlChance === undefined ? '' : String(rawSkill.controlChance);
     skill.controlTurns = rawSkill.controlTurns === undefined ? '' : String(rawSkill.controlTurns);
     skill.scope = text(rawSkill.scope) as ItemDraft['skill']['scope'];
-    const effect = Array.isArray(rawSkill.effects) ? rawSkill.effects[0] : rawSkill.effects;
-    if (isObject(effect)) {
-      const kind = Array.isArray(effect.kinds) ? String(effect.kinds[0]) : '';
-      skill.effectKind = text(effect.kind);
-      skill.effectTurns = Number(effect.turns ?? 1);
-      skill.effectRatio = Number(effect.ratio ?? 0);
-      skill.effectChance = Number(effect.chance ?? 1);
-      if ((DETONATE_STATUSES as readonly string[]).includes(kind)) skill.detonateStatus = kind as DetonateStatus;
-    }
+    Object.assign(skill, readSkillParts(rawSkill));
   }
+  const weapons = readPassives(rawPassives).weapons ?? {};
+  const weaponPower = { ...base.weaponPower };
+  for (const kind of WEAPON_NAMES) weaponPower[kind] = weapons[kind] === undefined ? '' : String(weapons[kind]);
 
   const familiar = isObject(entry.familiar) ? entry.familiar.type : entry.familiar;
   return {
@@ -530,6 +432,9 @@ function entryToItemDraft(entry: Entry, modId: string): ItemDraft {
     spiritualPower: entry.spiritual_power === undefined ? '' : String(entry.spiritual_power),
     passives,
     testedStats,
+    weaponPower,
+    schoolPassives: schoolPassivesOf(entry.school_passive),
+    traits: (Array.isArray(entry.traits) ? entry.traits : [entry.traits]).filter(isLoose),
     skill,
     upgrades: 0,
     // The author's numbers stay as they are until the user asks for rebalancing.
@@ -786,6 +691,19 @@ export async function analyzeAndFixModZip(
     if (!changed) continue;
     if (entries.length > 0) files[path] = dumpYaml(entries);
     else delete files[path];
+  }
+
+  if (options.rebalance && !vietnameseKeys) {
+    for (const [path, content] of parsedContent) {
+      content.entries = content.entries.map((entry) => {
+        if (!isObject(entry) || !String(entry.id).startsWith('bo.')) return entry;
+        const before = changes.length;
+        const fitted = fitSet(entry, path, gradeById, changes);
+        if (changes.length === before) return entry;
+        content.changed = true;
+        return fitted;
+      });
+    }
   }
 
   // 4. Script

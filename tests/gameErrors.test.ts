@@ -2,7 +2,7 @@ import yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 import { analyzeAndFixModZip } from '../src/core/fixer/modFixer';
 import { generateModBundle } from '../src/core/generators/modGenerator';
-import { DETONATE_STATUSES } from '../src/core/rules/gameRules';
+import { DETONATE_STATUSES, newEffect } from '../src/core/rules/skillRules';
 import { parseValidatorLog, validateModFiles } from '../src/core/validator/modValidator';
 import { META, item, setDraft, treasure, zipOf } from './helpers';
 
@@ -44,12 +44,16 @@ describe('errors reported by the game', () => {
     expect(codes(OLD_MOD)).toEqual(expect.arrayContaining(['EFFECT_KINDS', 'FAMILIAR_TREASURE_ONLY', 'UI_WITHOUT_MOUNT']));
 
     const report = await analyzeAndFixModZip(await zipOf(OLD_MOD));
-    expect(report.afterIssues).toEqual([]);
+    expect(report.afterIssues.filter((i) => i.severity === 'error')).toEqual([]);
     const fixed = entryOf(report.fixedFiles, 'content/items/kiem.yaml');
     expect(fixed.familiar).toEqual({ type: 'soul' });
     expect(fixed.skills.effects[0].kinds).toEqual(['bleed']);
     expect(fixed.skills.skill_power).toBe(2.8);
     expect(report.fixedFiles['main.js']).toContain('mount: drawPanel');
+
+    const balanced = await analyzeAndFixModZip(await zipOf(OLD_MOD), '', { rebalance: true });
+    expect(balanced.afterIssues).toEqual([]);
+    expect(entryOf(balanced.fixedFiles, 'content/items/kiem.yaml').skills.skill_power).toBeLessThan(2);
   });
 
   it('checks which effects take kinds', () => {
@@ -66,7 +70,7 @@ describe('errors reported by the game', () => {
   it('exports neither problem', () => {
     const base = item({ familiarKind: 'soul' });
     for (const detonateStatus of DETONATE_STATUSES) {
-      const draft = { ...base, skill: { ...base.skill, name: 'Trảm', effectKind: 'detonate', detonateStatus } };
+      const draft = { ...base, skill: { ...base.skill, name: 'Trảm', effects: [{ ...newEffect('detonate'), kinds: [detonateStatus] }] } };
       const { files } = generateModBundle(META, [draft]);
       expect(codes(files)).not.toEqual(expect.arrayContaining(['EFFECT_KINDS']));
       expect(codes(files)).not.toContain('FAMILIAR_TREASURE_ONLY');
@@ -81,13 +85,12 @@ describe('errors reported by the game', () => {
   it('keeps afterimage at one turn in items and sets', async () => {
     const two = [item({ slug: 'a' }), item({ slug: 'b' })].map((x) => ({
       ...x,
-      skill: { ...x.skill, name: 'Trảm', effectKind: 'afterimage', effectTurns: 2 },
+      skill: { ...x.skill, name: 'Trảm', effects: [{ ...newEffect('afterimage'), turns: 2 }] },
     }));
     const set = setDraft({
       setId: 'bo',
       selectedItemIds: two.map((x) => `${x.uid}#0`),
-      comboEffectKind: 'afterimage',
-      comboEffectTurns: 2,
+      comboEffects: [{ ...newEffect('afterimage'), turns: 2 }],
     });
     const { files } = generateModBundle(META, two, set);
     const setPath = 'content/sets/bo.yaml';
@@ -119,7 +122,7 @@ describe('errors reported by the game', () => {
 
   it('writes demonic intent gained per use on an evil item', async () => {
     const base = item();
-    const evil = item({ grade: 3, tags: 'sword', skill: { ...base.skill, charge: '3', effectKind: '' } });
+    const evil = item({ grade: 3, tags: 'sword', skill: { ...base.skill, charge: '3', effects: [] } });
     const path = `content/items/${evil.slug}.yaml`;
     const { files } = generateModBundle(META, [evil]);
     expect(entryOf(files, path).skills.charge).toBe(3);

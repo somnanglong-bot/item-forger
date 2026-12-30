@@ -15,20 +15,15 @@ import { useForgeStore } from '@/store/useForgeStore';
 import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
 import {
-  DETONATE_STATUSES,
-  EFFECT_PRESETS,
-  FIXED_EFFECT_TURNS,
-  effectHasRatio,
-  effectTurns,
   ELEMENTS,
   FAMILIAR_KINDS,
+  HEIRLOOM,
   OFF_SCALE_GRADE,
   PASSIVE_SPECS,
-  QUALITY_BAND,
-  REFLECT_RATIO_MAX,
   REALM_LABELS,
   TESTED_STAT_SPECS,
   WEAPON_KINDS,
+  WEAPON_NAMES,
   assignSlugs,
   computePassiveBudget,
   computeUpgradeStages,
@@ -46,15 +41,25 @@ import {
   sanitizeSlug,
   skillPowerRange,
   soloPassiveLimit,
+  spiritRange,
   standardSpiritualPower,
   usualCells,
 } from '@/core/rules/gameRules';
-import { generateModBundle, needsEvilTag, parseMoreKeys } from '@/core/generators/modGenerator';
+import {
+  SCHOOL_PASSIVES,
+  SCHOOL_PASSIVE_GRADE,
+  SKILL_SPANS,
+  SPECIAL_KEYS,
+  type Span,
+  WEAPON_POWER_MAX,
+  controlChanceSpan,
+  cooldownLimit,
+} from '@/core/rules/skillRules';
+import { generateModBundle, missingTags, parseMoreKeys } from '@/core/generators/modGenerator';
 import { validateModFiles } from '@/core/validator/modValidator';
 import { processUploadedIcon } from '@/core/media/webpOptimizer';
 import type {
   BattleSkillDraft,
-  DetonateStatus,
   ElementKind,
   FamiliarKind,
   ItemDraft,
@@ -62,16 +67,22 @@ import type {
   SkillType,
   WeaponKind,
 } from '@/core/types';
+import { CorrectionList } from '../ui/CorrectionList';
 import { Field } from '../ui/Field';
 import { IssueList } from '../ui/IssueList';
 import { NumberInput } from '../ui/NumberInput';
 import { Tooltip } from '../ui/Tooltip';
 import { MeridianGrid } from './MeridianGrid';
+import { EffectList, SpecialRules, TraitList, fitToType } from './RuleEditors';
 
 const gradeName = (grade: number) => t(getGradeInfo(grade).viName, getGradeInfo(grade).enName);
 
 const outside = (value: number, range: { min: number; max: number }) =>
   value > range.max + 0.005 || value < range.min - 0.005;
+
+const rangeText = ([min, max]: Span) => t(`${min} đến ${max}`, `${min} to ${max}`);
+/** Whether a filled-in text field is outside its range. */
+const outsideText = (value: string, [min, max]: Span) => value.trim() !== '' && Number(value) > 0 && outside(Number(value), { min, max });
 
 const ROLE_NAMES: Record<ItemRole, Text> = {
   magic_tool: { vi: 'pháp khí', en: 'pháp khí' },
@@ -129,21 +140,19 @@ export function ForgeWorkspace() {
   const offScale = item.grade >= OFF_SCALE_GRADE;
   const budget = computePassiveBudget(item);
   const shape = draftSkillShape(item);
-  const addsEvilTag = needsEvilTag(item);
-  const powerRange = skillPowerRange(shape);
+  const helpsAllies = ['defense', 'healing'].includes(item.skill.skill_type);
+  const addedTags = missingTags(item);
+  const powerRange = skillPowerRange(shape, offScale ? HEIRLOOM.quality : 1);
   const fees = feeRange(item.grade, base.skillPower ?? item.skill.skill_power, shape);
   const moreKeysError = parseMoreKeys(item.moreKeysYaml).error;
   const statLimit = soloPassiveLimit(role, item.grade, 'tested_stat');
-  const trimmed = item.autoBalance && !offScale && (isOverAnyLimit(budget));
+  const trimmed = isOverAnyLimit(budget);
 
   const spiritStandard = standardSpiritualPower(role, item.grade);
-  const spiritHint = offScale
-    ? null
-    : role === 'mind_art'
-      ? t(
-          `${roundNum(spiritStandard * QUALITY_BAND.min, 2)} đến ${roundNum(spiritStandard * QUALITY_BAND.max, 2)}`,
-          `${roundNum(spiritStandard * QUALITY_BAND.min, 2)} to ${roundNum(spiritStandard * QUALITY_BAND.max, 2)}`,
-        )
+  const spirit = spiritRange(role, item.grade);
+  const spiritHint =
+    role === 'mind_art'
+      ? t(`${roundNum(spirit.min, 2)} đến ${roundNum(spirit.max, 2)}`, `${roundNum(spirit.min, 2)} to ${roundNum(spirit.max, 2)}`)
       : role === 'treasure'
         ? t(
             `chuẩn ${roundNum(spiritStandard, 2)}, chiếm 60% ngân sách nội tại`,
@@ -227,14 +236,6 @@ export function ForgeWorkspace() {
     const tags = item.tags.split(',').map((x) => x.trim()).filter(Boolean);
     if (familiarKind === 'soul') for (const tag of ['familiar', 'ghost']) if (!tags.includes(tag)) tags.push(tag);
     patch({ familiarKind, tags: tags.join(', ') });
-  };
-
-  const handleEffectKindChange = (effectKind: string) => {
-    const preset = EFFECT_PRESETS.find((p) => p.kind === effectKind);
-    patchSkill({
-      effectKind,
-      ...(preset ? { effectTurns: preset.turns, effectRatio: preset.ratio ?? 0, effectChance: preset.chance } : {}),
-    });
   };
 
   return (
@@ -615,7 +616,7 @@ export function ForgeWorkspace() {
               <h2 className="text-base font-bold text-ink">{t('Nội tại (để trống = không có)', 'Passive effects (blank = none)')}</h2>
               <p className="text-[11px] text-ink-muted">
                 {offScale
-                  ? t('Bậc 8 nằm ngoài thang, game không kiểm tra khoảng.', 'Grade 8 is outside the scale, so the game does not check ranges.')
+                  ? t('Game không kiểm tra bậc 8, nên app dùng giới hạn của bậc 7.', 'The game does not check grade 8, so the limits of grade 7 apply here.')
                   : budget.checkedByGame
                     ? t(
                         'Mọi nội tại và chỉ số dùng chung một ngân sách theo bậc.',
@@ -627,7 +628,7 @@ export function ForgeWorkspace() {
                       )}
               </p>
             </div>
-            {!offScale && isOverAnyLimit(budget) && (
+            {isOverAnyLimit(budget) && (
               <button
                 type="button"
                 onClick={autoScaleSelectedPassives}
@@ -638,41 +639,39 @@ export function ForgeWorkspace() {
             )}
           </div>
 
-          {!offScale && (
-            <div className="rounded-lg border border-border-warm bg-paper p-2.5">
-              <div className="mb-1 flex items-center justify-between text-xs">
-                <span className="font-semibold text-ink">
-                  {t('Ngân sách đã dùng', 'Budget used')}: {(budget.usedFraction * 100).toFixed(0)}%
-                </span>
-                <span className={budget.isOverBudget ? 'font-bold text-vermilion' : 'font-semibold text-jade'}>
-                  {budget.isOverBudget ? t('Vượt mức tối đa', 'Over the maximum') : t('Trong mức cho phép', 'Within the limit')}
-                </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-border-warm/60">
-                <div
-                  className={`h-full transition-all ${budget.isOverBudget ? 'bg-vermilion' : 'bg-jade'}`}
-                  style={{ width: `${Math.min(100, budget.usedFraction * 100)}%` }}
-                />
-              </div>
-              <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-[11px] text-ink-muted">
-                <span>
-                  {t('Nội tại', 'Passives')} {(budget.passiveFraction * 100).toFixed(0)}%
-                </span>
-                <span>
-                  {t('Chỉ số', 'Character stats')} {(budget.testedStatFraction * 100).toFixed(0)}%
-                </span>
-                {budget.spiritualFraction > 0 && <span>spiritual_power {(budget.spiritualFraction * 100).toFixed(0)}%</span>}
-              </div>
-              {trimmed && (
-                <p className="mt-1.5 text-[11px] font-semibold text-gold">
-                  {t(
-                    'Cân bằng tự động đang bật: file xuất ra sẽ được hạ về mức tối đa.',
-                    'Auto-balance is on: the exported values are lowered to the maximum.',
-                  )}
-                </p>
-              )}
+          <div className="rounded-lg border border-border-warm bg-paper p-2.5">
+            <div className="mb-1 flex items-center justify-between text-xs">
+              <span className="font-semibold text-ink">
+                {t('Ngân sách đã dùng', 'Budget used')}: {(budget.usedFraction * 100).toFixed(0)}%
+              </span>
+              <span className={budget.isOverBudget ? 'font-bold text-vermilion' : 'font-semibold text-jade'}>
+                {budget.isOverBudget ? t('Vượt mức tối đa', 'Over the maximum') : t('Trong mức cho phép', 'Within the limit')}
+              </span>
             </div>
-          )}
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-border-warm/60">
+              <div
+                className={`h-full transition-all ${budget.isOverBudget ? 'bg-vermilion' : 'bg-jade'}`}
+                style={{ width: `${Math.min(100, budget.usedFraction * 100)}%` }}
+              />
+            </div>
+            <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-[11px] text-ink-muted">
+              <span>
+                {t('Nội tại', 'Passives')} {(budget.passiveFraction * 100).toFixed(0)}%
+              </span>
+              <span>
+                {t('Chỉ số', 'Character stats')} {(budget.testedStatFraction * 100).toFixed(0)}%
+              </span>
+              {budget.spiritualFraction > 0 && <span>spiritual_power {(budget.spiritualFraction * 100).toFixed(0)}%</span>}
+            </div>
+            {trimmed && (
+              <p className="mt-1.5 text-[11px] font-semibold text-gold">
+                {t(
+                  'File xuất ra sẽ được hạ về mức tối đa.',
+                  'The exported values are lowered to the maximum.',
+                )}
+              </p>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <Field
@@ -704,11 +703,9 @@ export function ForgeWorkspace() {
                   tip={pick(spec.tooltip)}
                   bad={Number(item.passives[spec.key]) > limit}
                   hint={
-                    offScale
-                      ? null
-                      : ownLimit
-                        ? t(`tối đa ${limit}`, `max ${limit}`)
-                        : t(`tối đa ${limit} nếu dùng một mình`, `max ${limit} if used alone (shared budget)`)
+                    ownLimit
+                      ? t(`tối đa ${limit}`, `max ${limit}`)
+                      : t(`tối đa ${limit} nếu dùng một mình`, `max ${limit} if used alone (shared budget)`)
                   }
                 >
                   <input
@@ -736,7 +733,7 @@ export function ForgeWorkspace() {
                   label={pick(spec.label)}
                   tip={pick(spec.tooltip)}
                   bad={Number(item.testedStats[spec.key]) > statLimit}
-                  hint={offScale ? null : t(`tối đa ${statLimit} (chung ngân sách)`, `max ${statLimit} (shared budget)`)}
+                  hint={t(`tối đa ${statLimit} (chung ngân sách)`, `max ${statLimit} (shared budget)`)}
                 >
                   <input
                     type="number"
@@ -750,6 +747,55 @@ export function ForgeWorkspace() {
               ))}
             </div>
           </div>
+
+          <div className="pt-2">
+            <h3 className="mb-2 text-xs font-bold text-ink-muted">
+              {t('Chiêu của một loại vũ khí mạnh thêm (weapon_power)', 'Stronger skills of one weapon kind (weapon_power)')}
+            </h3>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {WEAPON_NAMES.map((kind) => (
+                <Field
+                  key={kind}
+                  label={kind}
+                  bad={Number(item.weaponPower[kind]) > WEAPON_POWER_MAX}
+                  hint={t(`tối đa ${WEAPON_POWER_MAX} (chung ngân sách)`, `max ${WEAPON_POWER_MAX} (shared budget)`)}
+                >
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max={WEAPON_POWER_MAX}
+                    className="field-input font-mono"
+                    value={item.weaponPower[kind]}
+                    onChange={(e) => patch({ weaponPower: { ...item.weaponPower, [kind]: e.target.value } })}
+                  />
+                </Field>
+              ))}
+            </div>
+          </div>
+
+          {!skillOn && item.grade >= SCHOOL_PASSIVE_GRADE && (
+            <div className="pt-2">
+              <h3 className="mb-2 text-xs font-bold text-ink-muted">{t('Nội tại môn phái (school_passive)', 'School passives (school_passive)')}</h3>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {Object.entries(SCHOOL_PASSIVES).map(([key, { label, tag }]) => (
+                  <label key={key} className="flex items-start gap-2 text-xs text-ink">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={item.schoolPassives.includes(key)}
+                      onChange={(e) =>
+                        patch({ schoolPassives: e.target.checked ? [...item.schoolPassives, key] : item.schoolPassives.filter((k) => k !== key) })
+                      }
+                    />
+                    <span>
+                      {pick(label)} <span className="text-ink-muted">· tag {tag}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           <Field
             className="pt-2"
@@ -792,7 +838,16 @@ export function ForgeWorkspace() {
               <select
                 className="field-input"
                 value={item.skill.skill_type}
-                onChange={(e) => patchSkill({ skill_type: e.target.value as SkillType })}
+                onChange={(e) => {
+                  const skill_type = e.target.value as SkillType;
+                  const helps = ['defense', 'healing'].includes(skill_type);
+                  const keepsScope = helps ? ['self', 'allies', 'weakest'] : ['spread', 'all'];
+                  patchSkill({
+                    skill_type,
+                    scope: keepsScope.includes(item.skill.scope) ? item.skill.scope : '',
+                    ...fitToType(item.skill.effects, item.skill.special, skill_type),
+                  });
+                }}
               >
                 <option value="attack">{t('attack (công)', 'attack')}</option>
                 <option value="defense">{t('defense (thủ)', 'defense')}</option>
@@ -809,7 +864,7 @@ export function ForgeWorkspace() {
                 'Hệ số uy lực. Khoảng hợp lệ phụ thuộc cooldown, mục tiêu và hiệu ứng, không phụ thuộc bậc.',
                 'Strength multiplier of the skill. The accepted range depends on cooldown, targets and effects, not on the grade.',
               )}
-              bad={skillOn && !offScale && !item.autoBalance && outside(item.skill.skill_power, powerRange)}
+              bad={skillOn && !item.autoBalance && outside(item.skill.skill_power, powerRange)}
               hint={
                 !skillOn
                   ? null
@@ -823,7 +878,7 @@ export function ForgeWorkspace() {
             <Field
               label="fee"
               tip={t('Linh lực tốn mỗi lần dùng.', 'Spiritual power spent on each use.')}
-              bad={skillOn && !offScale && !item.autoBalance && outside(item.skill.fee, fees)}
+              bad={skillOn && !item.autoBalance && outside(item.skill.fee, fees)}
               hint={
                 !skillOn
                   ? null
@@ -839,8 +894,13 @@ export function ForgeWorkspace() {
                 onChange={(fee) => patchSkill({ fee })}
               />
             </Field>
-            <Field label="cooldown" tip={t('Số lượt chờ trước khi dùng lại.', 'Turns to wait before using the skill again.')}>
-              <NumberInput value={item.skill.cooldown} onChange={(n) => patchSkill({ cooldown: Math.round(n) })} />
+            <Field
+              label="cooldown"
+              tip={t('Số lượt chờ trước khi dùng lại.', 'Turns to wait before using the skill again.')}
+              bad={item.skill.cooldown > cooldownLimit(item.grade)}
+              hint={t(`0 đến ${cooldownLimit(item.grade)}`, `0 to ${cooldownLimit(item.grade)}`)}
+            >
+              <NumberInput max={cooldownLimit(item.grade)} value={item.skill.cooldown} onChange={(n) => patchSkill({ cooldown: Math.round(n) })} />
             </Field>
             <Field
               label={t('Nhập ma (charge)', 'Nhập ma (charge)')}
@@ -848,7 +908,8 @@ export function ForgeWorkspace() {
                 'Ma niệm tăng mỗi lần dùng chiêu, ví dụ 3. Chỉ nhân vật Tà đạo dùng được chiêu này. Cho phép skill_power cao hơn 30%. Để trống nếu không có.',
                 'Nhập ma: demonic intent (ma niệm) gained each time the skill is used, for example 3. Only evil path (Tà đạo) characters can use the skill. Allows 30% more skill_power. Leave blank for none.',
               )}
-              hint={addsEvilTag ? t('tự thêm tag demonic', 'adds the demonic tag') : null}
+              hint={rangeText(SKILL_SPANS.charge) + (addedTags.includes('demonic') ? t(' · tự thêm tag demonic', ' · adds the demonic tag') : '')}
+              bad={outsideText(item.skill.charge, SKILL_SPANS.charge)}
             >
               <input
                 type="number"
@@ -864,6 +925,8 @@ export function ForgeWorkspace() {
                 'Ma niệm tốn khi dùng chiêu. Một công pháp băng gốc bậc 3 dùng 10. Để trống nếu không có.',
                 'Đốt ma niệm: demonic intent spent to cast the skill. A base grade 3 ice technique uses 10. Leave blank for none.',
               )}
+              hint={rangeText(SKILL_SPANS.burn)}
+              bad={outsideText(item.skill.burn, SKILL_SPANS.burn)}
             >
               <input
                 type="number"
@@ -886,11 +949,11 @@ export function ForgeWorkspace() {
                 onChange={(e) => patchSkill({ scope: e.target.value as SkillScope })}
               >
                 <option value="">{t('một mục tiêu', 'one target')}</option>
-                <option value="spread">{t('spread (lan)', 'spread')}</option>
-                <option value="all">{t('all (mọi địch)', 'all')}</option>
-                <option value="self">{t('self (bản thân)', 'self')}</option>
-                <option value="allies">{t('allies (đồng minh)', 'allies')}</option>
-                <option value="weakest">{t('weakest (đồng minh yếu nhất)', 'weakest (ally)')}</option>
+                {!helpsAllies && <option value="spread">{t('spread (lan)', 'spread')}</option>}
+                {!helpsAllies && <option value="all">{t('all (mọi địch)', 'all')}</option>}
+                {helpsAllies && <option value="self">{t('self (bản thân)', 'self')}</option>}
+                {helpsAllies && <option value="allies">{t('allies (đồng minh)', 'allies')}</option>}
+                {helpsAllies && <option value="weakest">{t('weakest (đồng minh yếu nhất)', 'weakest (ally)')}</option>}
               </select>
             </Field>
             {item.skill.skill_type === 'crowd_control' && (
@@ -898,9 +961,11 @@ export function ForgeWorkspace() {
                 <Field
                   label={t('Tỷ lệ khống chế', 'controlChance (0–1)')}
                   tip={t(
-                    'controlChance: tỷ lệ làm mục tiêu mất lượt. Vật phẩm trong game dùng 0.6 đến 0.8 cho một mục tiêu, 0.3 đến 0.4 khi đánh nhiều địch. Tỷ lệ thấp hơn cho phép skill_power cao hơn. Để trống thì game lấy theo cảnh giới.',
-                    'Chance to make the target lose its turn. The game’s items use 0.6 to 0.8 on one target and 0.3 to 0.4 on several. A lower chance allows more skill_power. Left blank, the game uses a chance by realm.',
+                    'controlChance: tỷ lệ làm mục tiêu mất lượt. Đánh nhiều địch thì tỷ lệ thấp hơn. Tỷ lệ thấp hơn cho phép skill_power cao hơn. Để trống thì game lấy theo cảnh giới.',
+                    'Chance to make the target lose its turn. Hitting several enemies lowers it. A lower chance allows more skill_power. Left blank, the game uses a chance by realm.',
                   )}
+                  hint={rangeText(controlChanceSpan(item.skill.scope))}
+                  bad={outsideText(item.skill.controlChance, controlChanceSpan(item.skill.scope))}
                 >
                   <input
                     type="number"
@@ -930,77 +995,26 @@ export function ForgeWorkspace() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 rounded-lg border border-border-warm bg-paper p-3 sm:grid-cols-4">
-            <Field
-              className="sm:col-span-2"
-              label={t('Hiệu ứng', 'Effect kind')}
-              tip={t(
-                'Chọn hiệu ứng sẽ điền turns, ratio và chance thường gặp trong vật phẩm của game.',
-                'Picking one fills in the turns, ratio and chance usual in the game’s items.',
-              )}
-            >
-              <select
-                className="field-input"
-                value={item.skill.effectKind}
-                onChange={(e) => handleEffectKindChange(e.target.value)}
-              >
-                {EFFECT_PRESETS.map((eff) => (
-                  <option key={eff.kind} value={eff.kind}>
-                    {pick(eff.label)}
-                  </option>
-                ))}
-                {!EFFECT_PRESETS.some((p) => p.kind === item.skill.effectKind) && (
-                  <option value={item.skill.effectKind}>{item.skill.effectKind}</option>
-                )}
-              </select>
-            </Field>
-
-            {item.skill.effectKind === 'detonate' && (
-              <Field
-                className="sm:col-span-2"
-                label={t('detonate: trạng thái bị kích nổ', 'detonate which status')}
-                tip={t('Chỉ dùng cho detonate.', 'Only used by detonate: the status it bursts.')}
-              >
-                <select
-                  className="field-input"
-                  value={item.skill.detonateStatus}
-                  onChange={(e) => patchSkill({ detonateStatus: e.target.value as DetonateStatus })}
-                >
-                  {DETONATE_STATUSES.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
-
-            {item.skill.effectKind && (
-              <div className="grid grid-cols-3 gap-3 sm:col-span-4">
-                <Field label="turns" tip={t('Hiệu ứng kéo dài mấy lượt.', 'How many turns the effect lasts.')}>
-                  <NumberInput min={1} max={FIXED_EFFECT_TURNS[item.skill.effectKind]} value={effectTurns(item.skill.effectKind, item.skill.effectTurns)} onChange={(n) => patchSkill({ effectTurns: Math.round(n) })} />
-                </Field>
-                {effectHasRatio(item.skill.effectKind) && (
-                  <Field label="ratio" tip={t('Độ mạnh dạng thập phân: 0.3 là 30%.', 'Strength of the effect as a fraction: 0.3 is 30%.')}>
-                    <NumberInput
-                      step={0.05}
-                      max={item.skill.effectKind === 'reflect' ? REFLECT_RATIO_MAX : undefined}
-                      value={item.skill.effectRatio}
-                      onChange={(effectRatio) => patchSkill({ effectRatio })}
-                    />
-                  </Field>
-                )}
-                <Field
-                  label="chance (0–1)"
-                  tip={t('Xác suất xảy ra: 1 là luôn luôn, 0.5 là một nửa số lần.', 'Probability the effect happens: 1 is always, 0.5 is half the time.')}
-                >
-                  <NumberInput step={0.05} max={1} value={item.skill.effectChance} onChange={(effectChance) => patchSkill({ effectChance })} />
-                </Field>
-              </div>
-            )}
-          </div>
+          <EffectList effects={item.skill.effects} skillType={item.skill.skill_type} onChange={(effects) => patchSkill({ effects })} />
+          <SpecialRules
+            special={item.skill.special}
+            skillType={item.skill.skill_type}
+            keys={SPECIAL_KEYS}
+            onChange={(special) => patchSkill({ special })}
+          />
         </section>
         )}
+
+        {/* Traits */}
+        <section className="studio-card space-y-3">
+          <div className="border-b border-border-warm pb-2">
+            <h2 className="text-base font-bold text-ink">{t('Nét riêng (traits)', 'Traits')}</h2>
+            <p className="text-[11px] text-ink-muted">
+              {t('Tự xảy ra trong trận khi đủ điều kiện. Game nhận tối đa 3 nét, vật phẩm gốc thường có 1.', 'Happen by themselves in battle. The game accepts up to 3; its own items usually have 1.')}
+            </p>
+          </div>
+          <TraitList traits={item.traits} onChange={(traits) => patch({ traits })} />
+        </section>
 
         {/* Upgrades */}
         <section className="studio-card space-y-3">
@@ -1117,6 +1131,7 @@ export function ForgeWorkspace() {
               <Download className="h-3 w-3" /> {t('Tải .zip', 'Download .zip')}
             </button>
           </div>
+          <CorrectionList corrections={bundle.corrections} />
           <IssueList issues={issues} />
         </div>
 
@@ -1147,7 +1162,7 @@ export function ForgeWorkspace() {
                     <td className="py-1.5 pr-2">{st.skillPower ?? '—'}</td>
                     <td className="py-1.5 pr-2">{st.fee ?? '—'}</td>
                     <td className="py-1.5">
-                      {[...Object.entries(st.passives), ...Object.entries(st.stats)]
+                      {[...Object.entries(st.passives), ...Object.entries(st.stats), ...Object.entries(st.weapons ?? {})]
                         .map(([key, value]) => `${key} ${value}`)
                         .join(', ') || '—'}
                     </td>

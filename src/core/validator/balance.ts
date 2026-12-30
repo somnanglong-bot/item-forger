@@ -2,48 +2,53 @@ import type { FixChangeLog, ItemCategory, PassiveKey, TestedStatKey, ValidatorIs
 import { t } from '../i18n';
 import {
   COMBO_FORBIDDEN_KEYS,
-  EFFECT_STATUSES,
   EVIL_SKILL_KEYS,
-  EVIL_TAGS,
-  FIXED_EFFECT_TURNS,
   HEIRLOOM,
   OFF_SCALE_GRADE,
   PASSIVE_SPECS,
-  QUALITY_BAND,
-  REFLECT_RATIO_MAX,
   TESTED_STAT_SPECS,
   TREASURE_FAMILIAR_KEYS,
   type PassiveValues,
-  type SkillShape,
   DEFAULT_MOMENTUM_STACKS,
   clampToRange,
   feeRange,
   fitPassives,
-  fitSkillPower,
   getGradeInfo,
   isEvilItem,
   isOverAnyLimit,
   itemRole,
   measurePassives,
+  isEvilSkill,
+  listOf,
   mindArtSpeedLimit,
   roundNum,
   setBudgetFraction,
-  skillExtras,
+  readSkillShape,
   skillPowerRange,
   spellPowerLimit,
-  standardSpiritualPower,
+  spiritRange,
+  SET_SKILL_BONUS,
+  WEAPON_NAMES,
+  WEAPON_POWER_COST,
+  setSkillBonusShare,
   suggestedFee,
 } from '../rules/gameRules';
+import {
+  type Loose,
+  type Say,
+  SCHOOL_PASSIVES,
+  SCHOOL_PASSIVE_GRADE,
+  WEAPON_POWER_MAX,
+  fitSkill,
+  fitTraits,
+  schoolPassivesOf,
+  tagsForSkill,
+} from '../rules/skillRules';
 
-type Entry = Record<string, unknown>;
+type Entry = Loose;
 
 function asObject(value: unknown): Entry | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Entry) : null;
-}
-
-export function listOf(value: unknown): Entry[] {
-  const list = Array.isArray(value) ? value : value === undefined || value === null ? [] : [value];
-  return list.map(asObject).filter((x): x is Entry => x !== null);
 }
 
 const num = (value: unknown): number => {
@@ -57,111 +62,183 @@ export function readPassives(raw: unknown, spiritualPower: unknown = 0): Passive
   const values: PassiveValues = { passives: {}, stats: {}, spiritualPower: num(spiritualPower) };
   for (const { key } of PASSIVE_SPECS) if (obj[key] !== undefined) values.passives[key] = num(obj[key]);
   for (const { key } of TESTED_STAT_SPECS) if (stats[key] !== undefined) values.stats[key] = num(stats[key]);
+  const weapons = asObject(obj.weapon_power) ?? {};
+  for (const kind of WEAPON_NAMES) {
+    const value = weapons[kind] ?? weapons[ORIGINAL_WEAPON[kind]];
+    if (value !== undefined) values.weapons = { ...values.weapons, [kind]: num(value) };
+  }
   return values;
 }
 
-export function readSkillShape(skill: Entry): SkillShape {
-  const type = Array.isArray(skill.skill_type) ? skill.skill_type[0] : skill.skill_type;
-  return {
-    skillType: String(type ?? 'attack'),
-    cooldown: num(skill.cooldown),
-    scope: String(skill.scope ?? ''),
-    gainsIntent: num(skill.charge) > 0,
-    controlChance: skill.controlChance === undefined ? undefined : num(skill.controlChance),
-    ...skillExtras(skill),
-    effects: listOf(skill.effects).map((e) => ({
-      kind: String(e.kind ?? ''),
-      turns: e.turns === undefined ? 1 : num(e.turns),
-      ratio: num(e.ratio),
-      chance: e.chance === undefined ? 1 : num(e.chance),
-    })),
-  };
-}
+/** Original names of the weapon kinds, which a mod may use too. */
+const ORIGINAL_WEAPON = { sword: 'kiem', saber: 'dao', heavy_weapon: 'trong_binh', hidden_weapon: 'am_khi' };
 
-type Fail = (code: string, message: string, fixHint: string) => void;
+const tagsOf = (entry: Entry) => (Array.isArray(entry.tag) ? entry.tag : entry.tag === undefined ? [] : [entry.tag]).map(String);
 
-const failInto = (issues: ValidatorIssue[], file: string, id: string): Fail => (code, message, fixHint) =>
-  issues.push({ id: `${code}_${file}_${id}_${issues.length}`, severity: 'error', file, code, message: `${id}: ${message}`, fixHint });
-
-/** Effect rules shared by the skills of items and sets. */
-function checkEffects(skills: Entry[], fail: Fail): void {
-  for (const effect of skills.flatMap((skill) => listOf(skill.effects))) {
-    const kind = String(effect.kind);
-    const turns = FIXED_EFFECT_TURNS[kind];
-    if (turns !== undefined && effect.turns !== undefined && Number(effect.turns) !== turns) {
-      fail(
-        'EFFECT_TURNS',
-        t(`${kind} có turns ${String(effect.turns)}, game chỉ nhận ${turns}.`, `${kind} has turns ${String(effect.turns)}; the game only accepts ${turns}.`),
-        t(`Đặt turns: ${turns}.`, `Set turns: ${turns}.`),
-      );
-    }
-    if (kind === 'reflect' && num(effect.ratio) > REFLECT_RATIO_MAX) {
-      fail(
-        'REFLECT_RATIO',
-        t(`reflect có ratio ${String(effect.ratio)}, game chỉ nhận tối đa ${REFLECT_RATIO_MAX}.`, `reflect has ratio ${String(effect.ratio)}; the game accepts at most ${REFLECT_RATIO_MAX}.`),
-        t('Giảm ratio.', 'Lower the ratio.'),
-      );
-    }
-    if (kind === 'reflect' && effect.scope === 'allies') {
-      fail(
-        'REFLECT_SCOPE',
-        t('reflect chỉ dùng cho bản thân, không dùng scope: allies.', 'reflect only works on the user, not with scope: allies.'),
-        t('Bỏ scope của hiệu ứng.', 'Remove the scope of the effect.'),
-      );
-    }
-    if (effect.kinds === undefined) continue;
-    const allowed = EFFECT_STATUSES[kind];
-    const kinds = (Array.isArray(effect.kinds) ? effect.kinds : [effect.kinds]).map(String);
-    if (allowed && kinds.every((k) => allowed.includes(k)) && new Set(kinds).size === kinds.length) continue;
-    fail(
-      'EFFECT_KINDS',
-      allowed
-        ? t(`kinds của ${kind} là "${kinds.join(', ')}", game sẽ bỏ nội dung này.`, `kinds of ${kind} is "${kinds.join(', ')}", so the game drops this content.`)
-        : t(`hiệu ứng ${kind} không dùng được kinds, game sẽ bỏ nội dung này.`, `the effect ${kind} cannot have kinds, so the game drops this content.`),
-      allowed
-        ? t(`Chỉ dùng ${allowed.join(', ')}, không lặp.`, `Use only ${allowed.join(', ')}, each once.`)
-        : t('Chỉ detonate và steal có kinds.', 'Only detonate and steal have kinds.'),
-    );
-  }
-}
-
-/** Demonic intent keys used by the skills of an item that is not on the evil path. */
-export function misplacedEvilKeys(entry: Entry): string[] {
-  const tags = (Array.isArray(entry.tag) ? entry.tag : [entry.tag]).map(String);
+export function isEvilEntry(entry: Entry): boolean {
   const familiars = (Array.isArray(entry.familiar) ? entry.familiar : [entry.familiar]).map((f) => String(asObject(f)?.type ?? f));
-  if (!isGearType(entry) || isEvilItem(tags, familiars)) return [];
-  return EVIL_SKILL_KEYS.filter((key) => listOf(entry.skills).some((skill) => key in skill));
+  return isEvilItem(tagsOf(entry), familiars);
 }
 
-/** Rules that make the game drop an item or ignore part of it, at any grade. */
-export function checkItemRules(entry: Entry, file: string): ValidatorIssue[] {
-  const issues: ValidatorIssue[] = [];
+/** Runs `fit` over the skills of an entry or set tier, keeping the list or single form. */
+const mapSkills = (raw: unknown, fit: (skill: Entry) => Entry) =>
+  Array.isArray(raw) ? raw.map((skill) => (asObject(skill) ? fit(skill as Entry) : skill)) : asObject(raw) ? fit(raw as Entry) : raw;
+
+const skillLabel = (skill: Entry) => t(`chiêu "${String(skill.name ?? '')}"`, `skill "${String(skill.name ?? '')}"`);
+
+/**
+ * Corrects what the skills, traits, tags and school passives of an item may not be. `say` hears of each broken rule and
+ * decides whether it is corrected. Numbers that depend on the grade are left to rebalanceEntry.
+ */
+export function applyItemRules(entry: Entry, say: Say): Entry {
+  if (!isGearType(entry)) return entry;
+  const next: Entry = { ...entry };
+  const grade = num(entry.grade_level) || 1;
   const skills = listOf(entry.skills);
-  const fail = failInto(issues, file, String(entry.id));
-  checkEffects(skills, fail);
+  const addTag = (tag: string, code: string, keys: string) => {
+    if (say(code, true, `${keys} cần tag ${tag}.`, `${keys} needs the tag ${tag}.`)) next.tag = [...tagsOf(next), tag];
+  };
 
-  const evilKeys = misplacedEvilKeys(entry);
-  if (evilKeys.length > 0) {
-    fail(
-      'EVIL_ITEM_ONLY',
-      t(`${evilKeys.join(', ')} chỉ dùng cho vật phẩm Tà đạo.`, `${evilKeys.join(', ')} only works on evil path items.`),
-      t(`Thêm một tag tà: ${EVIL_TAGS.join(', ')}.`, `Add an evil tag: ${EVIL_TAGS.join(', ')}.`),
-    );
+  if (skills.length > 0) {
+    const evil = isEvilEntry(entry) || skills.some(isEvilSkill);
+    next.skills = mapSkills(entry.skills, (skill) => fitSkill(skill, { label: skillLabel(skill), grade, evil }, say));
+    const fitted = listOf(next.skills);
+    const intentKeys = EVIL_SKILL_KEYS.filter((key) => fitted.some((skill) => key in skill));
+    if (intentKeys.length > 0 && !isEvilEntry(next)) addTag('demonic', 'EVIL_ITEM_ONLY', intentKeys.join(', '));
+    for (const tag of new Set(fitted.flatMap(tagsForSkill))) {
+      if (!tagsOf(next).includes(tag)) addTag(tag, 'TAG_REQUIRED', t('chiêu này', 'this skill'));
+    }
   }
 
-  const isTreasure = entry.type === 'artifact' && skills.length === 0;
-  const unusable = isTreasure || !isGearType(entry) ? [] : TREASURE_FAMILIAR_KEYS.filter((key) => listOf(entry.familiar).some((f) => key in f));
-  if (unusable.length > 0) {
-    fail(
-      'FAMILIAR_TREASURE_ONLY',
-      t(
-        `familiar.${unusable.join(', ')} chỉ có tác dụng trên bảo vật (artifact không có chiêu).`,
-        `familiar.${unusable.join(', ')} only works on treasures (artifacts without a skill).`,
-      ),
-      t('Bỏ khóa này hoặc bỏ chiêu.', 'Remove the key or the skill.'),
-    );
+  if (entry.school_passive !== undefined) {
+    const before = schoolPassivesOf(entry.school_passive);
+    const kept = [...new Set(before)].filter((key) => key in SCHOOL_PASSIVES);
+    const allowed = skills.length === 0 && grade >= SCHOOL_PASSIVE_GRADE ? kept : [];
+    if (
+      allowed.length !== before.length &&
+      say(
+        'SCHOOL_PASSIVE',
+        true,
+        `school_passive chỉ dùng cho tâm pháp và bảo vật không có chiêu, từ bậc ${SCHOOL_PASSIVE_GRADE}, với ${Object.keys(SCHOOL_PASSIVES).join(', ')}.`,
+        `school_passive only works on items without a skill, from grade ${SCHOOL_PASSIVE_GRADE}, with ${Object.keys(SCHOOL_PASSIVES).join(', ')}.`,
+      )
+    ) {
+      if (allowed.length > 0) next.school_passive = allowed;
+      else delete next.school_passive;
+    }
+    for (const key of schoolPassivesOf(next.school_passive)) {
+      const tag = SCHOOL_PASSIVES[key]?.tag;
+      if (tag && !tagsOf(next).includes(tag)) addTag(tag, 'TAG_REQUIRED', key);
+    }
   }
+
+  const passives = asObject(entry.passives);
+  if (passives?.weapon_power !== undefined) {
+    const weapons = Object.entries(asObject(passives.weapon_power) ?? {});
+    const known = [...WEAPON_NAMES, ...Object.values(ORIGINAL_WEAPON)] as string[];
+    const kept = weapons.filter(([kind, value]) => known.includes(kind) && num(value) > 0);
+    if (
+      (kept.length !== weapons.length || kept.some(([, value]) => num(value) > WEAPON_POWER_MAX) || kept.length === 0) &&
+      say(
+        'WEAPON_POWER',
+        true,
+        `weapon_power cần ${WEAPON_NAMES.join(', ')}, mỗi loại trên 0 và tối đa ${WEAPON_POWER_MAX}.`,
+        `weapon_power takes ${WEAPON_NAMES.join(', ')}, each above 0 and at most ${WEAPON_POWER_MAX}.`,
+      )
+    ) {
+      const { weapon_power: _, ...rest } = passives;
+      const fitted = kept.map(([kind, value]) => [kind, Math.min(num(value), WEAPON_POWER_MAX)]);
+      next.passives = kept.length > 0 ? { ...rest, weapon_power: Object.fromEntries(fitted) } : rest;
+    }
+  }
+
+  if (entry.familiar !== undefined && (entry.type !== 'artifact' || skills.length > 0)) {
+    const unusable = TREASURE_FAMILIAR_KEYS.filter((key) => listOf(entry.familiar).some((f) => key in f));
+    const keys = unusable.join(', ');
+    if (
+      unusable.length > 0 &&
+      say(
+        'FAMILIAR_TREASURE_ONLY',
+        true,
+        `familiar.${keys} chỉ có tác dụng trên bảo vật (artifact không có chiêu).`,
+        `familiar.${keys} only works on treasures (artifacts without a skill).`,
+      )
+    ) {
+      const strip = (familiar: unknown) =>
+        asObject(familiar) ? Object.fromEntries(Object.entries(familiar as Entry).filter(([key]) => !(unusable as string[]).includes(key))) : familiar;
+      next.familiar = Array.isArray(entry.familiar) ? entry.familiar.map(strip) : strip(entry.familiar);
+    }
+  }
+
+  if (entry.traits !== undefined) {
+    const traits = fitTraits(entry.traits, say);
+    if (traits) next.traits = traits;
+    else delete next.traits;
+  }
+  return next;
+}
+
+/** Corrects the skills and skill bonus of a set. */
+export function applySetRules(entry: Entry, say: Say): Entry {
+  const tiers = asObject(entry.set_tiers);
+  if (!tiers) return entry;
+  const next: Entry = {};
+  for (const [step, tier] of Object.entries(tiers)) {
+    const out: Entry | null = asObject(tier) && { ...(tier as Entry) };
+    next[step] = out ?? tier;
+    if (!out) continue;
+    if (out.skills !== undefined) {
+      out.skills = mapSkills(out.skills, (raw) => {
+        const skill = fitSkill(raw, { label: skillLabel(raw), grade: 1, evil: false, combo: true }, say);
+        for (const key of COMBO_FORBIDDEN_KEYS) {
+          if (!(key in skill)) continue;
+          if (say('COMBO_SKILL_KEY', true, `chiêu hợp kích không được có ${key}, game sẽ bỏ cả bộ.`, `the combo skill cannot have ${key}, so the game drops the set.`)) delete skill[key];
+        }
+        return skill;
+      });
+    }
+    const bonus = asObject(out.chieu_bo);
+    if (bonus) {
+      const fitted = { ...bonus };
+      for (const [key, range] of Object.entries(SET_SKILL_BONUS)) {
+        if (fitted[key] === undefined) continue;
+        const value = clampToRange(num(fitted[key]), range);
+        if (value !== num(fitted[key]) && say('SET_SKILL_BONUS', false, `chieu_bo.${key} ${String(fitted[key])} thành ${value}.`, `chieu_bo.${key} is ${String(fitted[key])}, it should be ${value}.`)) fitted[key] = value;
+      }
+      out.chieu_bo = fitted;
+    }
+  }
+  return { ...entry, set_tiers: next };
+}
+
+const FIXABLE = () => t('Bật cân bằng, hoặc dùng "Kiểm tra và sửa".', 'Turn on rebalancing, or use "Check and repair".');
+
+/** Lists what a correction would change. */
+function listProblems(apply: (say: Say) => unknown, file: string, id: string): ValidatorIssue[] {
+  const issues: ValidatorIssue[] = [];
+  apply((code, hard, vi, en) => {
+    issues.push({
+      id: `${code}_${file}_${id}_${issues.length}`,
+      severity: hard ? 'error' : 'warning',
+      file,
+      code,
+      message: `${id}: ${t(vi, en)}`,
+      fixHint: FIXABLE(),
+    });
+    return true;
+  });
   return issues;
+}
+
+/** Corrects only what the game would refuse, and tells `log` what it did. */
+export const hardOnly = (log: (message: string) => void): Say => (_, hard, vi, en) => {
+  if (hard) log(t(vi, en));
+  return hard;
+};
+
+/** Rules that make the game drop an item or ignore part of it, at any grade, and numbers unlike any item of the game. */
+export function checkItemRules(entry: Entry, file: string): ValidatorIssue[] {
+  return listProblems((say) => applyItemRules(entry, say), file, String(entry.id));
 }
 
 function isGearType(entry: Entry): boolean {
@@ -170,6 +247,12 @@ function isGearType(entry: Entry): boolean {
 
 const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
 
+/** Accepted skill_power of an item. Grade 8 skills are a little stronger and have no lower limit. */
+function powerRangeOf(shape: ReturnType<typeof readSkillShape>, offScale: boolean, heirloom: boolean) {
+  const range = skillPowerRange(shape, offScale || heirloom ? HEIRLOOM.quality : 1);
+  return offScale ? { ...range, min: 0.1 } : range;
+}
+
 /** Whether the price falls outside what the game uses at the grade. Items without a price are not for sale. */
 function isPriceOut(entry: Entry, grade: number): boolean {
   const price = num(entry.price);
@@ -177,7 +260,7 @@ function isPriceOut(entry: Entry, grade: number): boolean {
   return entry.belongs_to === undefined && price > 0 && (price < min || price > max);
 }
 
-/** Checks an item against the game's balance ranges. Grade 8 is outside the scale: only its price is checked. */
+/** Checks an item against the game's balance ranges. The game does not check grade 8, which gets the upper limits of grade 7. */
 export function checkItemBalance(entry: Entry, file: string): ValidatorIssue[] {
   const issues: ValidatorIssue[] = [];
   const id = String(entry.id);
@@ -195,8 +278,7 @@ export function checkItemBalance(entry: Entry, file: string): ValidatorIssue[] {
       t(`Giá thường gặp: ${getGradeInfo(grade).priceBase}.`, `The usual price is ${getGradeInfo(grade).priceBase}.`),
     );
   }
-  if (grade >= OFF_SCALE_GRADE) return issues;
-
+  const offScale = grade >= OFF_SCALE_GRADE;
   const heirloom = entry.belongs_to !== undefined;
   const skills = listOf(entry.skills);
   const role = itemRole(entry.type as ItemCategory, skills.length > 0);
@@ -249,14 +331,14 @@ export function checkItemBalance(entry: Entry, file: string): ValidatorIssue[] {
   }
 
   if (role === 'mind_art' && values.spiritualPower > 0) {
-    const standard = standardSpiritualPower(role, grade);
-    const max = standard * QUALITY_BAND.max * (heirloom ? HEIRLOOM.quality : 1);
-    if (values.spiritualPower > max + 0.005 || values.spiritualPower < standard * QUALITY_BAND.min - 0.005) {
+    const range = spiritRange(role, grade, heirloom ? HEIRLOOM.quality : 1);
+    if (values.spiritualPower > range.max + 0.005 || values.spiritualPower < range.min - 0.005) {
+      const [min, max] = [roundNum(range.min, 2), roundNum(range.max, 2)];
       warn(
         'SPIRITUAL_POWER_RANGE',
         t(
-          `spiritual_power ${values.spiritualPower} nằm ngoài khoảng ${roundNum(standard * QUALITY_BAND.min, 2)} đến ${roundNum(max, 2)} của bậc ${grade}.`,
-          `spiritual_power ${values.spiritualPower} is outside ${roundNum(standard * QUALITY_BAND.min, 2)} to ${roundNum(max, 2)} for grade ${grade}.`,
+          `spiritual_power ${values.spiritualPower} nằm ngoài khoảng ${min} đến ${max} của bậc ${grade}.`,
+          `spiritual_power ${values.spiritualPower} is outside ${min} to ${max} for grade ${grade}.`,
         ),
       );
     }
@@ -266,7 +348,7 @@ export function checkItemBalance(entry: Entry, file: string): ValidatorIssue[] {
     const shape = readSkillShape(skill);
     const power = num(skill.skill_power);
     const name = String(skill.name ?? '');
-    const range = skillPowerRange(shape, heirloom ? HEIRLOOM.quality : 1);
+    const range = powerRangeOf(shape, offScale, heirloom);
     if (power > range.max + 0.005 || power < range.min - 0.005) {
       warn(
         'SKILL_POWER_RANGE',
@@ -292,12 +374,6 @@ export function checkItemBalance(entry: Entry, file: string): ValidatorIssue[] {
         );
       }
     }
-    if (shape.effects.length > 2) {
-      warn(
-        'TOO_MANY_EFFECTS',
-        t(`chiêu "${name}" có hơn 2 hiệu ứng.`, `skill "${name}" has more than 2 effects.`),
-      );
-    }
   }
   return issues;
 }
@@ -308,8 +384,74 @@ export function setPassivePoints(tiers: Entry[]): number {
     const values = readPassives(tier.passives);
     for (const spec of PASSIVE_SPECS) points += Math.max(0, values.passives[spec.key] ?? 0) * spec.cost;
     for (const spec of TESTED_STAT_SPECS) points += Math.max(0, values.stats[spec.key] ?? 0);
+    for (const kind of WEAPON_NAMES) points += Math.max(0, values.weapons?.[kind] ?? 0) * WEAPON_POWER_COST;
   }
   return points;
+}
+
+/** Share of the budget the bonuses of a set use, or null when a member's grade is unknown. */
+function setFraction(entry: Entry, grades: Map<string, number>): number | null {
+  const members = Array.isArray(entry.set_items) ? entry.set_items.map(String) : [];
+  const known = members.map((m) => grades.get(m)).filter((g): g is number => g !== undefined);
+  if (known.length !== members.length || members.length < 2 || Math.min(...known) >= OFF_SCALE_GRADE) return null;
+  const tierMap = asObject(entry.set_tiers) ?? {};
+  const tiers = listOf(Object.values(tierMap));
+  const skill = listOf(asObject(tierMap[String(members.length)])?.skills)[0];
+  const bonuses = tiers.map((tier) => asObject(tier.chieu_bo)).filter((b): b is Entry => b !== null);
+  return setBudgetFraction({
+    pieces: members.length,
+    minGrade: Math.min(...known),
+    passivePoints: setPassivePoints(tiers),
+    combo: skill ? { power: num(skill.skill_power), shape: { ...readSkillShape(skill), cooldown: 0 } } : null,
+    momentumStacks: num(entry.momentum_stacks) || DEFAULT_MOMENTUM_STACKS,
+    bonusPoints: bonuses.reduce((sum, b) => sum + setSkillBonusShare({ uy: num(b.uy), phi: num(b.phi), hoi: num(b.hoi) }), 0),
+  });
+}
+
+/** Lowest skill_power left on a combo skill; below that the skill goes. */
+const COMBO_POWER_MIN = 0.2;
+
+/** Brings a set inside the rules and its budget. Passives and the combo skill shrink together. */
+export function fitSet(entry: Entry, file: string, grades: Map<string, number>, changes: FixChangeLog[]): Entry {
+  const id = String(entry.id);
+  const log = (vi: string, en: string) => changes.push({ file, category: 'set', summary: `${id}: ${t(vi, en)}` });
+  const next = applySetRules(entry, (_, __, vi, en) => {
+    log(vi, en);
+    return true;
+  });
+  const before = setFraction(next, grades);
+  if (before === null || before <= 1.0001) return next;
+
+  const down = (value: number, factor: number, digits: number) => Math.floor(value * factor * 10 ** digits + 1e-6) / 10 ** digits || undefined;
+  const scale = (skillFactor: number, passiveFactor: number): Entry => {
+    const tiers = Object.entries(asObject(next.set_tiers) ?? {}).map(([step, raw]) => {
+      const tier: Entry = { ...(asObject(raw) ?? {}) };
+      if (tier.passives !== undefined && passiveFactor < 1) {
+        const values = readPassives(tier.passives);
+        for (const { key } of PASSIVE_SPECS) values.passives[key] = down(values.passives[key] ?? 0, passiveFactor, 4);
+        for (const { key } of TESTED_STAT_SPECS) values.stats[key] = down(values.stats[key] ?? 0, passiveFactor, 0);
+        const { weapons } = values;
+        if (weapons) for (const kind of WEAPON_NAMES) weapons[kind] = down(weapons[kind] ?? 0, passiveFactor, 4);
+        writePassives(tier, values);
+      }
+      if (tier.skills !== undefined) {
+        tier.skills = mapSkills(tier.skills, (skill) => ({ ...skill, skill_power: down(num(skill.skill_power), skillFactor, 2) ?? 0 }));
+        if (listOf(tier.skills).some((skill) => num(skill.skill_power) < COMBO_POWER_MIN)) delete tier.skills;
+      }
+      return [step, tier];
+    });
+    return { ...next, set_tiers: Object.fromEntries(tiers) };
+  };
+  const fits = (candidate: Entry) => (setFraction(candidate, grades) ?? 0) <= 1.0001;
+
+  // The combo skill gives way first, since small passives such as one point of a stat cannot shrink.
+  const strongest = Math.max(0, ...listOf(Object.values(asObject(next.set_tiers) ?? {})).flatMap((tier) => listOf(tier.skills)).map((skill) => num(skill.skill_power)));
+  let fitted = next;
+  for (let factor = 1; !fits(fitted) && factor * strongest >= COMBO_POWER_MIN; factor -= 0.01) fitted = scale(factor, 1);
+  for (let factor = 1; !fits(fitted) && factor > 0.01; factor -= 0.01) fitted = scale(factor, factor);
+  if (!fits(fitted)) fitted = scale(0, 0);
+  log(`hạ thưởng bộ từ ${percent(before)} về trong mức tối đa.`, `lowered the set bonus from ${percent(before)} to the maximum.`);
+  return fitted;
 }
 
 export function checkSet(entry: Entry, file: string, grades: Map<string, number>): ValidatorIssue[] {
@@ -326,17 +468,7 @@ export function checkSet(entry: Entry, file: string, grades: Map<string, number>
   }
 
   const tierMap = asObject(entry.set_tiers) ?? {};
-  const fail = failInto(issues, file, id);
-  const comboSkills = listOf(Object.values(tierMap)).flatMap((tier) => listOf(tier.skills));
-  checkEffects(comboSkills, fail);
-  for (const key of COMBO_FORBIDDEN_KEYS) {
-    if (!comboSkills.some((skill) => key in skill)) continue;
-    fail(
-      'COMBO_SKILL_KEY',
-      t(`chiêu hợp kích không được có ${key}, game sẽ bỏ cả bộ.`, `the combo skill cannot have ${key}, so the game drops the set.`),
-      t(`Bỏ ${key}: chiêu này tự kích hoạt.`, `Remove ${key}: this skill fires on its own.`),
-    );
-  }
+  issues.push(...listProblems((say) => applySetRules(entry, say), file, id));
   const steps = Object.keys(tierMap).map(Number).sort((a, b) => a - b);
   if (members.length >= 2) {
     const expected = Array.from({ length: members.length - 1 }, (_, i) => i + 2);
@@ -352,16 +484,8 @@ export function checkSet(entry: Entry, file: string, grades: Map<string, number>
     }
   }
 
-  const known = members.map((m) => grades.get(m)).filter((g): g is number => g !== undefined);
-  if (known.length === members.length && members.length >= 2 && Math.min(...known) < OFF_SCALE_GRADE) {
-    const skill = listOf(asObject(tierMap[String(members.length)])?.skills)[0];
-    const fraction = setBudgetFraction({
-      pieces: members.length,
-      minGrade: Math.min(...known),
-      passivePoints: setPassivePoints(listOf(Object.values(tierMap))),
-      combo: skill ? { power: num(skill.skill_power), shape: { ...readSkillShape(skill), cooldown: 0 } } : null,
-      momentumStacks: num(entry.momentum_stacks) || DEFAULT_MOMENTUM_STACKS,
-    });
+  const fraction = setFraction(entry, grades);
+  if (fraction !== null) {
     if (fraction > 1.0001) {
       add(
         'warning',
@@ -389,6 +513,15 @@ function writePassives(entry: Entry, values: PassiveValues): void {
     if (Object.keys(stats).length > 0) passives.tested_stat = stats;
     else delete passives.tested_stat;
   }
+  if (passives.weapon_power !== undefined) {
+    const weapons: Entry = { ...(asObject(passives.weapon_power) ?? {}) };
+    for (const kind of WEAPON_NAMES) {
+      const key = ORIGINAL_WEAPON[kind] in weapons ? ORIGINAL_WEAPON[kind] : kind;
+      setOrDelete(weapons, key, values.weapons?.[kind]);
+    }
+    if (Object.keys(weapons).length > 0) passives.weapon_power = weapons;
+    else delete passives.weapon_power;
+  }
   if (Object.keys(passives).length > 0) entry.passives = passives;
   else delete entry.passives;
 }
@@ -398,9 +531,14 @@ function setOrDelete(obj: Entry, key: string, value: number | undefined): void {
   else obj[key] = value;
 }
 
-/** Moves out-of-range numbers of an item to the nearest accepted value. Returns the same object when nothing changes. */
-export function rebalanceEntry(entry: Entry, file: string, changes: FixChangeLog[]): Entry {
-  if (checkItemBalance(entry, file).every((i) => i.severity === 'info')) return entry;
+/** Brings an item inside every rule and limit. Returns the same object when nothing changes. */
+export function rebalanceEntry(raw: Entry, file: string, changes: FixChangeLog[]): Entry {
+  if ([...checkItemRules(raw, file), ...checkItemBalance(raw, file)].every((i) => i.severity === 'info')) return raw;
+  const entry = applyItemRules(raw, (_, __, vi, en) => {
+    changes.push({ file, category: 'balance', summary: `${String(raw.id)}: ${t(vi, en)}` });
+    return true;
+  });
+  if (!isGearType(entry)) return raw;
   const next: Entry = { ...entry };
   const id = String(entry.id);
   const grade = num(entry.grade_level);
@@ -413,37 +551,30 @@ export function rebalanceEntry(entry: Entry, file: string, changes: FixChangeLog
     next.price = clampToRange(num(entry.price), getGradeInfo(grade).priceRange);
     log(`giá ${num(entry.price)} thành ${String(next.price)}.`, `price ${num(entry.price)} changed to ${String(next.price)}.`);
   }
-  if (grade >= OFF_SCALE_GRADE) return next;
-
-  if (entry.belongs_to === undefined) {
-    const before = readPassives(entry.passives, entry.spiritual_power);
-    const budget = measurePassives(role, grade, before);
-    if (isOverAnyLimit(budget)) {
-      const fitted = fitPassives(role, grade, before);
-      writePassives(next, fitted);
-      if (fitted.spiritualPower !== before.spiritualPower) next.spiritual_power = fitted.spiritualPower;
+  const heirloom = entry.belongs_to !== undefined;
+  const before = readPassives(entry.passives, entry.spiritual_power);
+  const budget = measurePassives(role, grade, before, heirloom ? HEIRLOOM.passive : 1);
+  if (isOverAnyLimit(budget)) {
+    const fitted = fitPassives(role, grade, before, heirloom ? HEIRLOOM.passive : 1);
+    writePassives(next, fitted);
+    if (fitted.spiritualPower !== before.spiritualPower) next.spiritual_power = fitted.spiritualPower;
+    log(
+      budget.isOverBudget
+        ? `hạ nội tại từ ${percent(budget.usedFraction)} về mức tối đa của bậc ${grade}.`
+        : `hạ nội tại có trần riêng về mức tối đa của bậc ${grade}.`,
+      budget.isOverBudget
+        ? `lowered passives from ${percent(budget.usedFraction)} to the grade ${grade} maximum.`
+        : `lowered passives that have their own limit to the grade ${grade} maximum.`,
+    );
+  }
+  if (role === 'mind_art' && before.spiritualPower > 0) {
+    const fitted = roundNum(clampToRange(before.spiritualPower, spiritRange(role, grade, heirloom ? HEIRLOOM.quality : 1)), 2);
+    if (fitted !== before.spiritualPower) {
+      next.spiritual_power = fitted;
       log(
-        budget.isOverBudget
-          ? `hạ nội tại từ ${percent(budget.usedFraction)} về mức tối đa của bậc ${grade}.`
-          : `hạ nội tại có trần riêng về mức tối đa của bậc ${grade}.`,
-        budget.isOverBudget
-          ? `lowered passives from ${percent(budget.usedFraction)} to the grade ${grade} maximum.`
-          : `lowered passives that have their own limit to the grade ${grade} maximum.`,
+        `spiritual_power ${before.spiritualPower} thành ${fitted}.`,
+        `spiritual_power ${before.spiritualPower} changed to ${fitted}.`,
       );
-    }
-    if (role === 'mind_art' && before.spiritualPower > 0) {
-      const standard = standardSpiritualPower(role, grade);
-      const fitted = roundNum(
-        Math.min(standard * QUALITY_BAND.max, Math.max(standard * QUALITY_BAND.min, before.spiritualPower)),
-        2,
-      );
-      if (fitted !== before.spiritualPower) {
-        next.spiritual_power = fitted;
-        log(
-          `spiritual_power ${before.spiritualPower} thành ${fitted}.`,
-          `spiritual_power ${before.spiritualPower} changed to ${fitted}.`,
-        );
-      }
     }
   }
 
@@ -452,9 +583,9 @@ export function rebalanceEntry(entry: Entry, file: string, changes: FixChangeLog
       const shape = readSkillShape(skill);
       const out: Entry = { ...skill };
       const power = num(skill.skill_power);
-      const range = skillPowerRange(shape, entry.belongs_to === undefined ? 1 : HEIRLOOM.quality);
+      const range = powerRangeOf(shape, grade >= OFF_SCALE_GRADE, heirloom);
       if (power > range.max + 0.005 || power < range.min - 0.005) {
-        out.skill_power = fitSkillPower(power, shape);
+        out.skill_power = roundNum(clampToRange(power, range), 2);
         log(`skill_power ${power} thành ${out.skill_power}.`, `skill_power ${power} changed to ${out.skill_power}.`);
       }
       const fees = feeRange(grade, num(out.skill_power), shape);

@@ -3,27 +3,21 @@ import { AlertTriangle, Download, Layers, Trash2, Upload } from 'lucide-react';
 import { useForgeStore } from '@/store/useForgeStore';
 import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
-import {
-  EFFECT_PRESETS,
-  FIXED_EFFECT_TURNS,
-  REFLECT_RATIO_MAX,
-  effectHasRatio,
-  effectTurns,
-  type SkillShape,
-  getGradeInfo,
-  sanitizeSlug,
-  skillPowerRange,
-} from '@/core/rules/gameRules';
+import { SET_SKILL_BONUS, getGradeInfo, readSkillShape, sanitizeSlug, skillPowerRange } from '@/core/rules/gameRules';
+import { COMBO_SPECIAL_KEYS, controlChanceSpan } from '@/core/rules/skillRules';
 import {
   FALLBACK_SET_HP,
   buildSetFiles,
+  comboSkill,
   generateModBundle,
   listSetCandidates,
   resolveSetMembers,
 } from '@/core/generators/modGenerator';
 import { importItemsFromModZip } from '@/core/fixer/modFixer';
 import { validateModFiles } from '@/core/validator/modValidator';
-import type { SetPassiveStat } from '@/core/types';
+import type { SetPassiveStat, SkillScope, SkillType } from '@/core/types';
+import { EffectList, SpecialRules, fitToType } from '../forge/RuleEditors';
+import { CorrectionList } from '../ui/CorrectionList';
 import { Field } from '../ui/Field';
 import { IssueList } from '../ui/IssueList';
 import { NumberInput } from '../ui/NumberInput';
@@ -69,22 +63,8 @@ export function SetBuilderWorkspace() {
   const usable = members.filter((m) => m.grade < 8);
   const useFallback =
     usable.length > 0 && Math.min(...usable.map((m) => m.grade)) <= 1 && setDraft.twoPieceStat !== 'max_hp';
-  const comboShape: SkillShape = {
-    skillType: 'attack',
-    cooldown: 0,
-    scope: '',
-    effects: setDraft.comboEffectKind
-      ? [
-          {
-            kind: setDraft.comboEffectKind,
-            turns: effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns),
-            ratio: setDraft.comboEffectRatio,
-            chance: setDraft.comboEffectChance,
-          },
-        ]
-      : [],
-  };
-  const comboRange = skillPowerRange(comboShape);
+  const comboRange = skillPowerRange({ ...readSkillShape(comboSkill(setDraft)), cooldown: 0 });
+  const helpsAllies = ['defense', 'healing'].includes(setDraft.comboType);
 
   const handleImportZips = async (input: HTMLInputElement) => {
     const files = Array.from(input.files ?? []);
@@ -301,48 +281,77 @@ export function SetBuilderWorkspace() {
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Field label={t('Hiệu ứng', 'Effect')}>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Field label={t('Loại chiêu', 'Skill type')}>
                 <select
                   className="field-input"
-                  value={setDraft.comboEffectKind}
+                  value={setDraft.comboType}
                   onChange={(e) => {
-                    const preset = EFFECT_PRESETS.find((p) => p.kind === e.target.value)!;
-                    updateSetDraft({
-                      comboEffectKind: preset.kind,
-                      comboEffectTurns: preset.turns,
-                      comboEffectRatio: preset.ratio ?? 0,
-                      comboEffectChance: preset.chance,
-                    });
+                    const comboType = e.target.value as SkillType;
+                    const fitted = fitToType(setDraft.comboEffects, setDraft.comboSpecial, comboType);
+                    updateSetDraft({ comboType, comboScope: '', comboEffects: fitted.effects, comboSpecial: fitted.special });
                   }}
                 >
-                  {EFFECT_PRESETS.filter((p) => p.kind !== 'detonate').map((p) => (
-                    <option key={p.kind} value={p.kind}>
-                      {pick(p.label)}
-                    </option>
-                  ))}
+                  <option value="attack">{t('attack (công)', 'attack')}</option>
+                  <option value="defense">{t('defense (thủ)', 'defense')}</option>
+                  <option value="healing">{t('healing (hồi phục)', 'healing')}</option>
+                  <option value="crowd_control">{t('crowd_control (khống chế)', 'crowd_control')}</option>
                 </select>
               </Field>
-              {setDraft.comboEffectKind && (
-                <>
-                  <Field label="turns">
-                    <NumberInput min={1} max={FIXED_EFFECT_TURNS[setDraft.comboEffectKind]} value={effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns)} onChange={(n) => updateSetDraft({ comboEffectTurns: Math.round(n) })} />
-                  </Field>
-                  {effectHasRatio(setDraft.comboEffectKind) && (
-                    <Field label="ratio">
-                      <NumberInput
-                        step={0.05}
-                        max={setDraft.comboEffectKind === 'reflect' ? REFLECT_RATIO_MAX : undefined}
-                        value={setDraft.comboEffectRatio}
-                        onChange={(comboEffectRatio) => updateSetDraft({ comboEffectRatio })}
-                      />
-                    </Field>
-                  )}
-                  <Field label="chance">
-                    <NumberInput step={0.05} max={1} value={setDraft.comboEffectChance} onChange={(comboEffectChance) => updateSetDraft({ comboEffectChance })} />
-                  </Field>
-                </>
+              <Field label={t('Mục tiêu (scope)', 'Targets (scope)')}>
+                <select
+                  className="field-input"
+                  value={setDraft.comboScope}
+                  onChange={(e) => updateSetDraft({ comboScope: e.target.value as SkillScope })}
+                >
+                  <option value="">{t('một mục tiêu', 'one target')}</option>
+                  {!helpsAllies && <option value="spread">{t('spread (lan)', 'spread')}</option>}
+                  {!helpsAllies && <option value="all">{t('all (mọi địch)', 'all')}</option>}
+                  {helpsAllies && <option value="self">{t('self (bản thân)', 'self')}</option>}
+                  {helpsAllies && <option value="allies">{t('allies (đồng minh)', 'allies')}</option>}
+                  {helpsAllies && <option value="weakest">{t('weakest (đồng minh yếu nhất)', 'weakest (ally)')}</option>}
+                </select>
+              </Field>
+              {setDraft.comboType === 'crowd_control' && (
+                <Field
+                  label={t('Tỷ lệ khống chế', 'controlChance (0–1)')}
+                  hint={t(`${controlChanceSpan(setDraft.comboScope).join(' đến ')}`, `${controlChanceSpan(setDraft.comboScope).join(' to ')}`)}
+                >
+                  <input
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    className="field-input font-mono"
+                    value={setDraft.comboControlChance}
+                    onChange={(e) => updateSetDraft({ comboControlChance: e.target.value })}
+                  />
+                </Field>
               )}
+            </div>
+            <EffectList effects={setDraft.comboEffects} skillType={setDraft.comboType} onChange={(comboEffects) => updateSetDraft({ comboEffects })} />
+            <SpecialRules
+              special={setDraft.comboSpecial}
+              skillType={setDraft.comboType}
+              keys={COMBO_SPECIAL_KEYS}
+              onChange={(comboSpecial) => updateSetDraft({ comboSpecial })}
+            />
+          </div>
+
+          <div className="rounded-lg border border-border-warm bg-paper p-3">
+            <h3 className="mb-2 text-xs font-bold text-ink">
+              {t('Đủ bộ: cộng vào chiêu của các món (chieu_bo)', 'Full set: bonus to the skills of its items (chieu_bo)')}
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Field label={t('Uy lực thêm', 'More power')} hint={t(`0, hoặc ${SET_SKILL_BONUS.uy.min} đến ${SET_SKILL_BONUS.uy.max}`, `0, or ${SET_SKILL_BONUS.uy.min} to ${SET_SKILL_BONUS.uy.max}`)}>
+                <NumberInput step={0.01} max={SET_SKILL_BONUS.uy.max} value={setDraft.skillBonusPower} onChange={(skillBonusPower) => updateSetDraft({ skillBonusPower })} />
+              </Field>
+              <Field label={t('Giảm fee', 'Lower fee')} hint={t(`0, hoặc ${SET_SKILL_BONUS.phi.min} đến ${SET_SKILL_BONUS.phi.max}`, `0, or ${SET_SKILL_BONUS.phi.min} to ${SET_SKILL_BONUS.phi.max}`)}>
+                <NumberInput step={0.01} max={SET_SKILL_BONUS.phi.max} value={setDraft.skillBonusFee} onChange={(skillBonusFee) => updateSetDraft({ skillBonusFee })} />
+              </Field>
+              <Field label={t('Giảm cooldown', 'Shorter cooldown')} hint={t(`0 đến ${SET_SKILL_BONUS.hoi.max}`, `0 to ${SET_SKILL_BONUS.hoi.max}`)}>
+                <NumberInput max={SET_SKILL_BONUS.hoi.max} value={setDraft.skillBonusCooldown} onChange={(n) => updateSetDraft({ skillBonusCooldown: Math.round(n) })} />
+              </Field>
             </div>
           </div>
         </section>
@@ -371,6 +380,7 @@ export function SetBuilderWorkspace() {
             </div>
           ) : (
             <div className="space-y-3">
+              <CorrectionList corrections={bundle.corrections} />
               {issues.length > 0 && (
                 <>
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">

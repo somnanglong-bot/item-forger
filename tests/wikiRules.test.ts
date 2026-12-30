@@ -1,7 +1,6 @@
 import yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 import {
-  EFFECT_PRESETS,
   GRADE_TABLE,
   computeUpgradeStages,
   feeRange,
@@ -9,6 +8,7 @@ import {
   skillPowerRange,
   type SkillShape,
 } from '../src/core/rules/gameRules';
+import { EFFECT_RULES, newEffect } from '../src/core/rules/skillRules';
 import { generateModBundle } from '../src/core/generators/modGenerator';
 import { checkItemBalance, checkItemRules, rebalanceEntry } from '../src/core/validator/balance';
 import type { FixChangeLog } from '../src/core/types';
@@ -30,12 +30,12 @@ describe('prices', () => {
     expect(codes({ price: 9999, belongs_to: 'npc.a' })).toEqual([]);
   });
 
-  it('moves a price to the nearest accepted one and touches nothing else at grade 8', () => {
+  it('moves a price to the nearest accepted one and brings a grade 8 skill inside the grade 7 limits', () => {
     const changes: FixChangeLog[] = [];
     const skills = { name: 'A', skill_type: 'attack', skill_power: 9, fee: 99 };
     const fixed = rebalanceEntry(entry({ grade_level: 8, price: 50, skills }), 'x.yaml', changes);
-    expect(fixed).toEqual(entry({ grade_level: 8, price: 3000, skills }));
-    expect(changes).toHaveLength(1);
+    expect(fixed).toEqual(entry({ grade_level: 8, price: 3000, skills: { ...skills, skill_power: 1.29, fee: 19 } }));
+    expect(changes).toHaveLength(3);
   });
 
   it('keeps every balanced stage inside the range and dearer than the one before', () => {
@@ -92,7 +92,7 @@ describe('skills', () => {
   });
 
   it('uses the grade 8 fee of the game', () => {
-    expect(feeRange(8, 1, hit({}))).toEqual({ min: 10.4, max: 15.6 });
+    expect(feeRange(8, 1, hit({}))).toEqual({ min: 7.8, max: 18.2 });
   });
 
   it('exports the hold of control skills only', () => {
@@ -107,15 +107,17 @@ describe('skills', () => {
 
 describe('effects', () => {
   it('exports every effect without problems, and a ratio only where the game has one', () => {
-    for (const preset of EFFECT_PRESETS.slice(1)) {
+    for (const rule of EFFECT_RULES) {
       const base = item();
+      const usual = newEffect(rule.kind);
       const bundle = generateModBundle(META, [
-        { ...base, skill: { ...base.skill, effectKind: preset.kind, effectTurns: preset.turns, effectRatio: preset.ratio ?? 0, effectChance: preset.chance } },
+        { ...base, skill: { ...base.skill, skill_type: rule.harm ? 'attack' : 'defense', effects: [usual] } },
       ]);
       const text = bundle.files['content/items/thanh_phong_kiem.yaml'];
       const [effect] = skillOf(text).effects as Array<Record<string, unknown>>;
-      expect(effect).toMatchObject({ kind: preset.kind, turns: preset.turns, chance: preset.chance });
-      expect('ratio' in effect).toBe(preset.ratio !== null);
+      expect(effect).toEqual(usual);
+      expect('ratio' in effect).toBe(rule.ratio !== null);
+      expect(bundle.corrections).toEqual([]);
       const [exported] = yaml.load(text) as Array<Record<string, unknown>>;
       expect([...checkItemRules(exported, 'x'), ...checkItemBalance(exported, 'x')]).toEqual([]);
     }
@@ -124,7 +126,8 @@ describe('effects', () => {
   it('reports a reflect the game refuses', () => {
     const rules = (effect: Record<string, unknown>) =>
       checkItemRules(entry({ skills: { skill_type: 'defense', effects: [{ kind: 'reflect', turns: 2, ...effect }] } }), 'x').map((i) => i.code);
-    expect(rules({ ratio: 0.5 })).toEqual([]);
+    expect(rules({ ratio: 0.3 })).toEqual([]);
+    expect(rules({ ratio: 0.5 })).toEqual(['EFFECT_RATIO']);
     expect(rules({ ratio: 0.6, scope: 'allies' })).toEqual(['REFLECT_RATIO', 'REFLECT_SCOPE']);
   });
 });

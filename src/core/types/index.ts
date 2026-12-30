@@ -22,10 +22,14 @@ export type SkillType = 'attack' | 'defense' | 'healing' | 'crowd_control';
 
 export type SkillScope = '' | 'spread' | 'all' | 'self' | 'allies' | 'weakest';
 
-/** Known kinds are listed in EFFECT_PRESETS; imported mods may use any other kind the game knows. */
-export type SkillEffectKind = string;
-
-export type DetonateStatus = 'bleed' | 'burn' | 'poison';
+/** One effect as the game writes it. Known kinds and their options are in EFFECT_RULES. */
+export interface SkillEffect {
+  kind: string;
+  turns?: number;
+  ratio?: number;
+  chance?: number;
+  [option: string]: unknown;
+}
 
 export type PassiveKey =
   | 'max_hp'
@@ -85,11 +89,9 @@ export interface BattleSkillDraft {
   /** Chance and length of the hold of a crowd_control skill. */
   controlChance: string;
   controlTurns: string;
-  effectKind: SkillEffectKind;
-  detonateStatus: DetonateStatus;
-  effectTurns: number;
-  effectRatio: number;
-  effectChance: number;
+  effects: SkillEffect[];
+  /** Keys of SPECIAL_KEYS as the game writes them: `pierce`, `consume`, `bonusIf`… */
+  special: Record<string, unknown>;
 }
 
 export interface IconAsset {
@@ -120,6 +122,11 @@ export interface ItemDraft {
   spiritualPower: string;
   passives: PassiveMap;
   testedStats: TestedStatMap;
+  /** Extra power for skills of one weapon kind (`passives.weapon_power`). */
+  weaponPower: Record<Exclude<WeaponKind, ''>, string>;
+  schoolPassives: string[];
+  /** Lines of `traits` as the game writes them. */
+  traits: Record<string, unknown>[];
   moreKeysYaml: string;
   skill: BattleSkillDraft;
   autoBalance: boolean;
@@ -171,10 +178,15 @@ export interface SetDraft {
   comboSkillName: string;
   comboSkillPower: number;
   momentumStacks: number;
-  comboEffectKind: SkillEffectKind;
-  comboEffectTurns: number;
-  comboEffectRatio: number;
-  comboEffectChance: number;
+  comboType: SkillType;
+  comboScope: SkillScope;
+  comboControlChance: string;
+  comboEffects: SkillEffect[];
+  comboSpecial: Record<string, unknown>;
+  /** What the full set adds to every skill of its items: power, lower fee and shorter cooldown. */
+  skillBonusPower: number;
+  skillBonusFee: number;
+  skillBonusCooldown: number;
 }
 
 export type IssueSeverity = 'error' | 'warning' | 'info';

@@ -8,18 +8,21 @@ import type {
   ItemDraft,
   ModMeta,
   SetDraft,
+  SkillEffect,
   WorkspaceTab,
 } from '../core/types';
 import { type Lang, detectLang, t } from '../core/i18n';
 import {
-  DETONATE_STATUSES,
   autoScaleItemPassives,
   createDefaultItem,
   createDefaultMindArt,
   createDefaultTreasure,
+  listOf,
   newUid,
+  readSkillParts,
   uniqueSlug,
 } from '../core/rules/gameRules';
+import { DETONATE_STATUSES, effectHasRatio, effectRule, schoolPassivesOf } from '../core/rules/skillRules';
 
 const idbStorage: StateStorage = {
   getItem: async (name: string): Promise<string | null> => {
@@ -64,10 +67,14 @@ export const DEFAULT_SET: SetDraft = {
   comboSkillName: 'Cuồng Phong Phá Không',
   comboSkillPower: 0.7,
   momentumStacks: 3,
-  comboEffectKind: 'decay',
-  comboEffectTurns: 2,
-  comboEffectRatio: 0.25,
-  comboEffectChance: 0.6,
+  comboType: 'attack',
+  comboScope: '',
+  comboControlChance: '',
+  comboEffects: [{ kind: 'decay', turns: 2, ratio: 0.25, chance: 0.6 }],
+  comboSpecial: {},
+  skillBonusPower: 0,
+  skillBonusFee: 0,
+  skillBonusCooldown: 0,
 };
 
 interface ForgeData {
@@ -123,17 +130,52 @@ function freshData(): Omit<ForgeData, 'lang' | 'activeTab'> {
   };
 }
 
+/** Takes the single effect older versions stored in separate fields out of a saved draft. */
+function takeOldEffect(saved: Record<string, unknown>, prefix: string): SkillEffect[] | undefined {
+  const names = ['Kind', 'Turns', 'Ratio', 'Chance'].map((x) => `${prefix}${x}`);
+  const [kind, turns, ratio, chance] = names.map((name) => saved[name]);
+  const status = saved.detonateStatus;
+  for (const name of [...names, 'detonateStatus']) delete saved[name];
+  if (kind === undefined) return undefined;
+  // `stun` and `shield` were offered once but are unknown to the game.
+  if (!effectRule(kind)) return [];
+  const known = (DETONATE_STATUSES as readonly unknown[]).includes(status);
+  return [
+    {
+      kind: String(kind),
+      turns: Number(turns) || 1,
+      ...(effectHasRatio(String(kind)) ? { ratio: Number(ratio) || 0 } : {}),
+      chance: Number(chance ?? 1),
+      ...(kind === 'detonate' ? { kinds: [known ? status : 'bleed'] } : {}),
+    },
+  ];
+}
+
 /** Fills fields that drafts saved by older versions do not have. */
 export function upgradeSavedData(saved: Partial<ForgeData>): Partial<ForgeData> {
   const blank = createDefaultItem(2);
   const items = (saved.items ?? []).map(({ isTreasure, ...item }: ItemDraft & { isTreasure?: boolean }): ItemDraft => {
     const skill = { ...blank.skill, ...item.skill };
-    // Offered by older versions, unknown to the game
-    if (skill.effectKind === 'stun' || skill.effectKind === 'shield') skill.effectKind = '';
-    if (!(DETONATE_STATUSES as readonly string[]).includes(skill.detonateStatus)) skill.detonateStatus = 'bleed';
+    const oldEffects = takeOldEffect(skill as unknown as Record<string, unknown>, 'effect');
+    if (oldEffects && !item.skill?.effects) {
+      // Effects after the first were kept only in the imported entry.
+      const source = item.sourceEntry?.skills;
+      const imported = readSkillParts(((Array.isArray(source) ? source[0] : source) ?? {}) as Record<string, unknown>);
+      skill.effects = [...oldEffects, ...imported.effects.slice(1)];
+      skill.special = imported.special;
+    }
     // `isTreasure` was the name of this field when only artifacts had it.
     const noSkill = item.noSkill ?? ((item.type === 'artifact' && isTreasure) || !skill.name.trim());
-    return { ...blank, ...item, skill, noSkill };
+    const imported = item.sourceEntry ?? {};
+    return {
+      ...blank,
+      ...item,
+      skill,
+      noSkill,
+      traits: item.traits ?? listOf(imported.traits),
+      schoolPassives: item.schoolPassives ?? schoolPassivesOf(imported.school_passive),
+      weaponPower: { ...blank.weaponPower, ...item.weaponPower },
+    };
   });
   const result: Partial<ForgeData> = { ...saved };
   if (items.length > 0) {
@@ -144,8 +186,10 @@ export function upgradeSavedData(saved: Partial<ForgeData>): Partial<ForgeData> 
     delete result.selectedUid;
   }
   if (saved.setDraft) {
-    result.setDraft = { ...DEFAULT_SET, ...saved.setDraft };
-    if (['stun', 'shield'].includes(result.setDraft.comboEffectKind)) result.setDraft.comboEffectKind = '';
+    const set = { ...DEFAULT_SET, ...saved.setDraft };
+    const oldEffects = takeOldEffect(set as unknown as Record<string, unknown>, 'comboEffect');
+    if (oldEffects && !saved.setDraft.comboEffects) set.comboEffects = oldEffects;
+    result.setDraft = set;
   }
   return result;
 }

@@ -2,6 +2,7 @@ import yaml from 'js-yaml';
 import JSZip from 'jszip';
 import type {
   CarriedPackage,
+  FixChangeLog,
   ImportedModItem,
   ItemDraft,
   ModMeta,
@@ -10,15 +11,15 @@ import type {
 } from '../types';
 import { t } from '../i18n';
 import {
+  EVIL_SKILL_KEYS,
   PASSIVE_SPECS,
   TESTED_STAT_SPECS,
   TREASURE_FAMILIAR_KEYS,
   type StageRow,
   assignSlugs,
   computeUpgradeStages,
-  effectHasRatio,
-  effectTurns,
-  extraEffects,
+  draftSkill,
+  fittedDraftSkill,
   hasSkill,
   isEvilItem,
   positiveOrBlank,
@@ -26,6 +27,8 @@ import {
   roundNum,
   sanitizeSlug,
 } from '../rules/gameRules';
+import { SCHOOL_PASSIVES, SCHOOL_PASSIVE_GRADE, SPECIAL_KEYS, tagsForSkill } from '../rules/skillRules';
+import { fitSet, rebalanceEntry } from '../validator/balance';
 import { buildUpgradeCosts, buildUpgradeLines, generateMainJs } from './mainJs';
 
 export { generateMainJs };
@@ -39,6 +42,8 @@ export interface GeneratedModBundle {
   setId: string | null;
   /** Problems of the drafts themselves, which the exported files no longer show. */
   issues: ValidatorIssue[];
+  /** What was changed so that nothing in the mod breaks a rule of the game. */
+  corrections: FixChangeLog[];
 }
 
 export const dumpYaml = (value: unknown) => yaml.dump(value, { lineWidth: 120, noRefs: true });
@@ -95,50 +100,24 @@ function buildPassives(stage: StageRow, source: Entry): Entry | undefined {
   const stats: Entry = { ...asObject(source.tested_stat) };
   for (const { key } of TESTED_STAT_SPECS) put(stats, key, stage.stats[key]);
   put(passives, 'tested_stat', Object.keys(stats).length > 0 ? stats : undefined);
+  put(passives, 'weapon_power', Object.keys(stage.weapons ?? {}).length > 0 ? stage.weapons : undefined);
   return Object.keys(passives).length > 0 ? passives : undefined;
 }
 
 function buildSkill(item: ItemDraft, stage: StageRow, source: Entry): Entry {
-  const { skill } = item;
+  const written = draftSkill(item);
   const out: Entry = {
     ...source,
-    name: skill.name.trim(),
-    skill_type: Array.isArray(source.skill_type) && source.skill_type[0] === skill.skill_type ? source.skill_type : skill.skill_type,
+    ...written,
+    skill_type: Array.isArray(source.skill_type) && source.skill_type[0] === item.skill.skill_type ? source.skill_type : item.skill.skill_type,
     skill_power: stage.skillPower,
     fee: stage.fee,
-    cooldown: Math.max(0, Math.round(skill.cooldown || 0)),
   };
+  // Keys the form shows as empty were removed there.
+  for (const key of ['charge', 'burn', 'scope', 'controlChance', 'controlTurns', 'effects', ...SPECIAL_KEYS]) if (!(key in written)) delete out[key];
   // An imported skill may rely on the game's defaults; do not write what the author left out.
   const imported = item.sourceEntry?.skills !== undefined;
   for (const key of ['fee', 'cooldown']) if (imported && source[key] === undefined && !out[key]) delete out[key];
-  put(out, 'charge', positiveOrBlank(skill.charge));
-  put(out, 'burn', positiveOrBlank(skill.burn));
-  put(out, 'scope', skill.scope || undefined);
-  const controls = skill.skill_type === 'crowd_control';
-  put(out, 'controlChance', controls ? positiveOrBlank(skill.controlChance) : undefined);
-  put(out, 'controlTurns', controls ? positiveOrBlank(skill.controlTurns) : undefined);
-
-  const more = extraEffects(item);
-  const sourceEffect = asObject(Array.isArray(source.effects) ? source.effects[0] : source.effects);
-  if (skill.effectKind) {
-    const effect: Entry = {
-      ...(sourceEffect.kind === skill.effectKind ? sourceEffect : {}),
-      kind: skill.effectKind,
-      turns: effectTurns(skill.effectKind, skill.effectTurns),
-      ratio: roundNum(skill.effectRatio, 3),
-      chance: roundNum(Math.min(1, Math.max(0, skill.effectChance)), 3),
-    };
-    const sameEffect = sourceEffect.kind === skill.effectKind;
-    if (!effectHasRatio(skill.effectKind)) put(effect, 'ratio', sameEffect ? sourceEffect.ratio : undefined);
-    else if (sameEffect && sourceEffect.ratio === undefined && !skill.effectRatio) delete effect.ratio;
-    if (skill.effectKind === 'detonate') {
-      const kinds = Array.isArray(effect.kinds) ? effect.kinds : [];
-      if (kinds[0] !== skill.detonateStatus) effect.kinds = [skill.detonateStatus];
-    }
-    out.effects = [effect, ...more];
-  } else {
-    put(out, 'effects', more.length > 0 ? more : undefined);
-  }
   return out;
 }
 
@@ -162,25 +141,34 @@ export interface BuiltStage {
 
 const tagList = (item: ItemDraft) => item.tags.split(',').map((x) => sanitizeSlug(x, '')).filter(Boolean);
 
-/** Skills that gain or spend demonic intent only work on evil path items. */
-export function needsEvilTag(item: ItemDraft, tags = tagList(item)): boolean {
-  const usesIntent = positiveOrBlank(item.skill.charge) !== undefined || positiveOrBlank(item.skill.burn) !== undefined;
-  return hasSkill(item) && usesIntent && !isEvilItem(tags, [item.familiarKind]);
+/** Tags the export adds because the skill or a school passive needs them. */
+export function missingTags(item: ItemDraft, tags = tagList(item)): string[] {
+  const evil = isEvilItem(tags, [item.familiarKind]);
+  const needed: string[] = [];
+  if (hasSkill(item)) {
+    const skill = fittedDraftSkill(item);
+    if (!evil && EVIL_SKILL_KEYS.some((key) => key in skill)) needed.push('demonic');
+    needed.push(...tagsForSkill(skill));
+  } else if (item.grade >= SCHOOL_PASSIVE_GRADE) {
+    needed.push(...item.schoolPassives.map((key) => SCHOOL_PASSIVES[key]?.tag).filter(Boolean));
+  }
+  return [...new Set(needed)].filter((tag) => !tags.includes(tag));
 }
 
-export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug): BuiltStage[] {
+/** Items of a draft as they are exported: whatever breaks a rule of the game is corrected and told to `changes`. */
+export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug, changes: FixChangeLog[] = []): BuiltStage[] {
   const safeMod = sanitizeSlug(meta.id, 'vi_du');
   const safeSlug = sanitizeSlug(slug, 'vat_pham');
   const source = item.sourceEntry ?? {};
   const extraKeys = parseMoreKeys(item.moreKeysYaml).keys;
   const tags = tagList(item);
-  if (needsEvilTag(item, tags)) tags.push('demonic');
+  tags.push(...missingTags(item, tags));
   const baseName = item.name.trim() || safeSlug;
 
   return computeUpgradeStages(safeMod, item, safeSlug).map((stage, idx) => {
     const name = idx === 0 ? baseName : `${baseName} +${idx}`;
     const sourceElements = Array.isArray(source.element) ? source.element : [];
-    const entry: Entry = {
+    let entry: Entry = {
       ...source,
       id: stage.fullId,
       name,
@@ -212,6 +200,8 @@ export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug
     } else {
       delete entry.skills;
     }
+    put(entry, 'school_passive', item.schoolPassives.length > 0 ? item.schoolPassives : undefined);
+    put(entry, 'traits', item.traits.length > 0 ? item.traits : undefined);
     if (item.hint.trim() || typeof source.hint === 'string') put(entry, 'hint', item.hint.trim() || undefined);
     // A description written as a list of lines is not shown in the form and stays as it is.
     if (item.description.trim() || typeof source.description === 'string') {
@@ -220,6 +210,8 @@ export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug
 
     // Advanced keys never replace what the form writes.
     for (const [key, value] of Object.entries(extraKeys)) if (!(key in entry)) entry[key] = value;
+
+    entry = rebalanceEntry(entry, `content/items/${safeSlug}${stage.suffix}.yaml`, changes);
 
     const translated: Entry = { ...(item.sourceI18n ?? {}), name };
     if (typeof entry.description === 'string') translated.description = entry.description;
@@ -239,7 +231,7 @@ export function buildItemStages(meta: ModMeta, item: ItemDraft, slug = item.slug
         profession: 'forging',
         produces: stage.fullId,
         main_materials: materials,
-        spirit_stones: Math.max(1, Math.round(stage.price * 0.6)),
+        spirit_stones: Math.max(1, Math.round(Number(entry.price) * 0.6)),
         description: `Bí phương luyện chế ${name}.`,
       };
       i18n[String(recipe.id)] = { name: recipe.name, description: recipe.description };
@@ -335,7 +327,23 @@ export interface BuiltSet {
 /** max_hp used when a character stat costs too much for the set. */
 export const FALLBACK_SET_HP = 0.01;
 
-export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCandidate[]): BuiltSet | null {
+/** The combo skill of a set as the game writes it. */
+export function comboSkill(setDraft: SetDraft): Entry {
+  const controls = setDraft.comboType === 'crowd_control';
+  const skill: Entry = {
+    name: setDraft.comboSkillName.trim(),
+    skill_type: setDraft.comboType,
+    skill_power: roundNum(setDraft.comboSkillPower, 2),
+  };
+  if (setDraft.comboScope) skill.scope = setDraft.comboScope;
+  const chance = controls ? positiveOrBlank(setDraft.comboControlChance) : undefined;
+  if (chance !== undefined) skill.controlChance = chance;
+  Object.assign(skill, setDraft.comboSpecial);
+  if (setDraft.comboEffects.length > 0) skill.effects = setDraft.comboEffects;
+  return skill;
+}
+
+export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCandidate[], changes: FixChangeLog[] = []): BuiltSet | null {
   const safeMod = sanitizeSlug(meta.id, 'vi_du');
   const safeSetSlug = sanitizeSlug(setDraft.setId, 'bo_trang_bi');
   const droppedGrade8Ids = members.filter((m) => m.grade >= 8).map((m) => m.fullId);
@@ -359,28 +367,21 @@ export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCan
   for (let n = 3; n < valid.length; n++) if (middleHp > 0) tiers[n].passives = { max_hp: middleHp };
 
   if (setDraft.comboSkillName.trim()) {
-    const combo: Entry = {
-      name: setDraft.comboSkillName.trim(),
-      skill_type: 'attack',
-      skill_power: roundNum(setDraft.comboSkillPower, 2),
-    };
-    if (setDraft.comboEffectKind) {
-      combo.effects = [
-        {
-          kind: setDraft.comboEffectKind,
-          turns: effectTurns(setDraft.comboEffectKind, setDraft.comboEffectTurns),
-          ...(effectHasRatio(setDraft.comboEffectKind) ? { ratio: roundNum(setDraft.comboEffectRatio, 3) } : {}),
-          chance: roundNum(Math.min(1, Math.max(0, setDraft.comboEffectChance)), 3),
-        },
-      ];
-    }
+    const combo: Entry = { ...comboSkill(setDraft), name: setDraft.comboSkillName.trim() };
     tiers[valid.length].skills = combo;
   }
+
+  const bonus: Entry = {};
+  if (setDraft.skillBonusPower > 0) bonus.uy = roundNum(setDraft.skillBonusPower, 3);
+  if (setDraft.skillBonusFee > 0) bonus.phi = roundNum(setDraft.skillBonusFee, 3);
+  if (setDraft.skillBonusCooldown > 0) bonus.hoi = Math.round(setDraft.skillBonusCooldown);
+  // `chieu_bo` has no English name; the game reads original names in any mod.
+  if (Object.keys(bonus).length > 0) tiers[valid.length].chieu_bo = bonus;
 
   const setFullId = `bo.${safeMod}_${safeSetSlug}`;
   const name = setDraft.name.trim() || safeSetSlug;
   const description = setDraft.description.trim() || `Bộ trang bị ${name}.`;
-  const entry: Entry = {
+  const draft: Entry = {
     id: setFullId,
     name,
     description,
@@ -388,12 +389,14 @@ export function buildSetFiles(meta: ModMeta, setDraft: SetDraft, members: SetCan
     momentum_stacks: Math.min(4, Math.max(2, Math.round(setDraft.momentumStacks || 3))),
     set_tiers: tiers,
   };
+  const contentPath = `content/sets/${safeSetSlug}.yaml`;
+  const entry = fitSet(draft, contentPath, new Map(valid.map((m) => [m.fullId, m.grade])), changes);
   const translated: Entry = { name, description };
-  if (tiers[valid.length].skills) translated[`set_tiers.${valid.length}.skills.name`] = setDraft.comboSkillName.trim();
+  if (asObject(asObject(entry.set_tiers)[valid.length]).skills) translated[`set_tiers.${valid.length}.skills.name`] = setDraft.comboSkillName.trim();
 
   return {
     setFullId,
-    contentPath: `content/sets/${safeSetSlug}.yaml`,
+    contentPath,
     contentYaml: dumpYaml([entry]),
     i18nPath: `i18n/vi/sets/${safeSetSlug}.yaml`,
     i18nYaml: dumpYaml({ [setFullId]: translated }),
@@ -489,6 +492,7 @@ export function generateModBundle(
   const files: Record<string, string> = {};
   const binaryAssets: Record<string, Uint8Array> = {};
   const issues = draftIssues(items, clashes, slugs);
+  const corrections: FixChangeLog[] = [];
 
   const script = typeof carried?.modYaml.script === 'string' ? carried.modYaml.script : 'main.js';
   files['mod.yaml'] = dumpYaml({
@@ -519,7 +523,7 @@ export function generateModBundle(
   const exported: Array<{ id: string; name: string; price: number }> = [];
   for (const item of items) {
     const slug = slugs.get(item.uid)!;
-    for (const stage of buildItemStages(meta, item, slug)) {
+    for (const stage of buildItemStages(meta, item, slug, corrections)) {
       const path = freePath(files, `content/items/${stage.slugWithStage}.yaml`);
       files[path] = dumpYaml(stage.recipe ? [stage.entry, stage.recipe] : [stage.entry]);
       files[freePath(files, path.replace(/^content\//, 'i18n/vi/'))] = dumpYaml(stage.i18n);
@@ -540,7 +544,7 @@ export function generateModBundle(
   let setId: string | null = null;
   if (setDraft && setDraft.selectedItemIds.length >= 2) {
     const members = resolveSetMembers(setDraft, listSetCandidates(meta, items, importedItems));
-    const built = buildSetFiles(meta, setDraft, members);
+    const built = buildSetFiles(meta, setDraft, members, corrections);
     if (built) {
       files[freePath(files, built.contentPath)] = built.contentYaml;
       files[freePath(files, built.i18nPath)] = built.i18nYaml;
@@ -552,12 +556,13 @@ export function generateModBundle(
         const id = targets.get(imp.fullId)!;
         if (!built.memberIds.includes(id)) continue;
         const fileName = `${id.slice(5 + safeMod.length + 1)}.yaml`;
-        files[freePath(files, `content/items/${fileName}`)] = dumpYaml([{ ...imp.rawEntry, id }]);
+        const entry = rebalanceEntry({ ...imp.rawEntry, id }, `content/items/${fileName}`, corrections);
+        files[freePath(files, `content/items/${fileName}`)] = dumpYaml([entry]);
         for (const [lang, fields] of Object.entries(imp.i18n ?? {})) {
           files[freePath(files, `i18n/${lang}/items/${fileName}`)] = dumpYaml({ [id]: fields });
         }
         if (imp.icon) binaryAssets[`img/items/${id.slice(5)}.${imp.icon.ext}`] = base64ToBytes(imp.icon.base64);
-        exported.push({ id, name: imp.name, price: Number(imp.rawEntry.price) || 0 });
+        exported.push({ id, name: imp.name, price: Number(entry.price) || 0 });
       }
     }
   }
@@ -592,7 +597,7 @@ export function generateModBundle(
   if (!('README.md' in files)) files['README.md'] = buildReadme(meta, safeMod, exported.length, setId);
   if (!('images.md' in files)) files['images.md'] = prompts.join('\n');
 
-  return { files, binaryAssets, itemIds: exported.map((x) => x.id), setId, issues };
+  return { files, binaryAssets, itemIds: exported.map((x) => x.id), setId, issues, corrections };
 }
 
 function safeLoad(raw: string): unknown {

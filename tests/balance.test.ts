@@ -92,15 +92,13 @@ describe('passive budget', () => {
     expect(validateModFiles(sword.files)).toEqual([]);
   });
 
-  it('reports passives far above the budget', () => {
-    const absurd = treasure({ autoBalance: false });
-    absurd.passives = { ...absurd.passives, max_hp: '99' };
-    const codes = validateModFiles(generateModBundle(META, [absurd]).files).map((i) => i.code);
-    expect(codes).toContain('PASSIVE_OVER_BUDGET');
-
-    const withSkill = item({ autoBalance: false });
-    withSkill.passives = { ...withSkill.passives, max_hp: '99' };
-    expect(validateModFiles(generateModBundle(META, [withSkill]).files).map((i) => i.code)).toContain('PASSIVE_OVER_BUDGET');
+  it('lowers passives far above the budget on export, also without auto-balance', () => {
+    for (const base of [treasure({ autoBalance: false }), item({ autoBalance: false })]) {
+      const absurd = { ...base, passives: { ...base.passives, max_hp: '99' } };
+      const { files, corrections } = generateModBundle(META, [absurd]);
+      expect(validateModFiles(files).filter((i) => i.severity !== 'info')).toEqual([]);
+      expect(corrections.length).toBeGreaterThan(0);
+    }
   });
 
   it('never makes an upgrade weaker or cheaper than the stage before', () => {
@@ -150,7 +148,7 @@ describe('sets', () => {
   it('keeps both the passive and the combo skill of a two-item set', () => {
     const tiers = tiersOf(build([2, 2]).built!.contentYaml);
     expect(Object.keys(tiers)).toEqual(['2']);
-    expect(tiers['2']).toMatchObject({ passives: { tested_stat: { divine_sense: 1 } }, skills: { skill_power: 0.7 } });
+    expect(tiers['2']).toMatchObject({ passives: { tested_stat: { divine_sense: 1 } }, skills: { skill_power: 0.29 } });
   });
 
   it('writes every step up to the full set', () => {
@@ -160,13 +158,15 @@ describe('sets', () => {
     expect(tiers['3'].passives).toEqual({ max_hp: 0.005 });
   });
 
-  it('accepts the default bonus for three items and warns when two items get the same bonus', () => {
+  it('accepts the default bonus for three items and lowers it when two items get the same bonus', () => {
     const codes = (grades: number[]) => {
       const { items, draft } = build(grades);
-      return validateModFiles(generateModBundle(META, items, draft).files).map((i) => i.code);
+      const { files, corrections } = generateModBundle(META, items, draft);
+      expect(validateModFiles(files)).toEqual([]);
+      return corrections.map((c) => c.category);
     };
     expect(codes([1, 1, 1])).toEqual([]);
     expect(codes([2, 2, 2])).toEqual([]);
-    expect(codes([2, 2])).toContain('SET_OVER_BUDGET');
+    expect(codes([2, 2])).toEqual(['set']);
   });
 });

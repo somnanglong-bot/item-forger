@@ -8,22 +8,24 @@ The interface is available in English and Vietnamese (switch at the top right).
 
 1. **Forge items**
    - Four item types: pháp khí and đấu pháp have a battle skill; bảo vật and tâm pháp have none and give spiritual power and passives. A tâm pháp can also unlock a familiar kind, such as ghosts for luyện hồn.
-   - Skills can gain ma niệm on each use (Nhập ma, `charge`). The export adds an evil tag when the item has none.
+   - Skills carry up to two of the game's 20 effects, with their options (stacks, whole side, which status to burst or steal, which mark to place), and special rules: pierce, devour, mark bursts, consuming stacks, conditional bonuses (`bonusIf`), acting first, lasting shields, demon form, blood essence, edicts and familiar commands. The export adds the tag a rule needs.
+   - Items take up to three traits (`traits`: when something happens, do something), power for one weapon kind (`weapon_power`) and school passives (`school_passive`).
    - Several items per mod, a 5×5 meridian grid, icons shrunk to 128×128 `.webp`, and drafts saved in the browser.
    - Every field shows the limit the game applies. Passives and character stats share one budget per grade, except `spell_power`, which has its own limit; `skill_power` depends on cooldown, targets and effects; `fee` depends on grade and power.
-   - **Auto-balance** sets realm, price, fee, skill power and passives by grade. Turn it off to export exactly what you type.
+   - **Auto-balance** sets realm, price, fee, skill power and passives by grade. Turn it off to use your own numbers.
+   - **Nothing leaves the forge outside the rules.** With or without auto-balance, and also for items of an opened mod, the export corrects what the game would refuse and moves numbers to the nearest accepted value. The page lists each correction next to the download button.
    - Up to 7 upgrades per item. The generated `main.js` adds a panel in the game that gives each item and upgrades it for spirit stones, with the chosen number of years between upgrades.
    - Exports `mod.yaml`, `content/items/*.yaml`, `i18n/vi/items/*.yaml`, `main.js`, `README.md` and `images.md` (icon prompts).
 
 2. **Build a set**
    - Combines 2 to 5 items of the mod or of other mod `.zip` files. Items of other mods are copied under a new id with their icon and translations.
    - Grade 8 items cannot join. In a set with a grade 1 item, a character stat bonus becomes `max_hp`.
-   - The limits of the combo skill follow the chosen effect, and the whole bonus is checked against the set budget.
+   - The combo skill can be of any type, with effects and special rules, and the full set can strengthen the skills of its items (`chieu_bo`). A bonus above the set budget is lowered on export.
 
 3. **Check an existing mod**
    - Reads a mod `.zip` and, optionally, the output of the game's validator.
    - Repairs scripts that do not register the mod, `items:` wrappers, missing or invalid ids, repeated translations and incomplete set steps. Files without problems keep their exact text; files that cannot be read are kept and reported.
-   - Numbers outside the limits are reported, and changed only when you ask for it.
+   - Numbers outside the limits are reported and moved to accepted values; untick the box to only report them.
    - "Open in the forge" loads the artifacts and techniques and keeps everything else in the mod for the next export.
 
 ### Where the limits come from
@@ -36,9 +38,10 @@ These values come from the wiki because the docs do not state them:
 - **`spell_power`.** Each grade has its own limit, outside the shared passive budget.
 - **Grade 8 fee.** The standard is 13.
 - **The ±20% range around the standard fee**, for grades 1 to 7.
-- **Effects.** Each effect starts with the turns, ratio and chance usual in the game's items.
+- **Effects, skill rules and traits** (`src/core/rules/skillRules.ts`). What the game refuses comes from the mod docs. The usual ranges are the lowest and highest numbers in the 732 skills and 267 items with traits; the game does not check them.
+- **Grade 8.** The game does not check it, so the app applies the limits of grade 7, with a little more room for skill power and fee.
 
-One estimate is left: what `spell_power` costs in a set bonus.
+Estimates: what `spell_power` and a skill bonus (`chieu_bo`) cost in a set. Traits have no known budget, so only their form and ranges are checked.
 
 ## Quick Start
 

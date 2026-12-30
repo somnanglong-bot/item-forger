@@ -4,11 +4,11 @@ import type {
   ItemCategory,
   ItemDraft,
   PassiveKey,
-  SkillEffectKind,
   TestedStatKey,
   WeaponKind,
 } from '../types';
 import type { Text } from '../i18n';
+import { type Loose, SPECIAL_KEYS, UNKNOWN_EFFECTS, WEAPON_POWER_MAX, fitSkill, isLoose, tagsForSkill } from './skillRules';
 
 /*
  * Balance numbers of the game: docs/balance.md of the official mod template (section `cultivation.*`),
@@ -238,62 +238,6 @@ export const TESTED_STAT_SPECS: TestedStatSpec[] = [
   { key: 'agility', label: { vi: 'agility (Thân Pháp)', en: 'agility' }, tooltip: statTip('Thân pháp.', 'Thân pháp: movement.') },
 ];
 
-export interface EffectPreset {
-  kind: SkillEffectKind;
-  label: Text;
-  turns: number;
-  /** Null when the game gives the effect no strength. */
-  ratio: number | null;
-  chance: number;
-}
-
-/** The effects the game's skills use, each with its usual numbers there. */
-export const EFFECT_PRESETS: EffectPreset[] = [
-  { kind: '', label: { vi: 'Không có hiệu ứng phụ', en: 'No effect' }, turns: 1, ratio: 0.3, chance: 1 },
-  { kind: 'afterimage', label: { vi: 'afterimage (Tàn Ảnh)', en: 'afterimage (Lingering Echo)' }, turns: 1, ratio: 0.3, chance: 1 },
-  { kind: 'bleed', label: { vi: 'bleed (Xuất Huyết)', en: 'bleed' }, turns: 2, ratio: 0.2, chance: 0.6 },
-  { kind: 'burn', label: { vi: 'burn (Thiêu Đốt)', en: 'burn' }, turns: 2, ratio: 0.2, chance: 0.5 },
-  { kind: 'poison', label: { vi: 'poison (Trúng Độc)', en: 'poison' }, turns: 3, ratio: 0.2, chance: 0.6 },
-  { kind: 'chill', label: { vi: 'chill (Hàn Khí, địch đánh yếu đi)', en: 'chill (the enemy hits weaker)' }, turns: 2, ratio: 0.05, chance: 0.5 },
-  { kind: 'sunder', label: { vi: 'sunder (Phá Giáp)', en: 'sunder (armor break)' }, turns: 2, ratio: 0.1, chance: 0.5 },
-  { kind: 'decay', label: { vi: 'decay (Tuyệt Hồi, giảm hồi phục)', en: 'decay (reduces healing)' }, turns: 2, ratio: 0.25, chance: 0.6 },
-  { kind: 'shieldBreak', label: { vi: 'shieldBreak (Phá Thuẫn)', en: 'shieldBreak (tears shields)' }, turns: 2, ratio: 0.4, chance: 0.6 },
-  { kind: 'slow', label: { vi: 'slow (Chậm Chiêu)', en: 'slow (delays skills)' }, turns: 1, ratio: null, chance: 0.5 },
-  { kind: 'steal', label: { vi: 'steal (Đoạt Linh, cướp một hiệu ứng tốt)', en: 'steal (takes a buff)' }, turns: 1, ratio: null, chance: 0.6 },
-  { kind: 'detonate', label: { vi: 'detonate (Dẫn Bạo)', en: 'detonate' }, turns: 1, ratio: 0.8, chance: 1 },
-  { kind: 'regen', label: { vi: 'regen (Hồi Xuân, hồi mỗi lượt)', en: 'regen (heals each turn)' }, turns: 2, ratio: 0.2, chance: 1 },
-  { kind: 'endure', label: { vi: 'endure (Bất Khuất, tăng hộ thể)', en: 'endure (raises body guard)' }, turns: 2, ratio: 0.25, chance: 1 },
-  { kind: 'empower', label: { vi: 'empower (Cường Hóa, tăng sát thương)', en: 'empower (raises damage)' }, turns: 2, ratio: 0.3, chance: 1 },
-  { kind: 'charge', label: { vi: 'charge (Tụ Thế, chiêu sau mạnh hơn)', en: 'charge (the next skill hits harder)' }, turns: 2, ratio: 0.35, chance: 1 },
-  { kind: 'reflect', label: { vi: 'reflect (Phản Đòn)', en: 'reflect (returns damage)' }, turns: 2, ratio: 0.25, chance: 1 },
-  { kind: 'cleanse', label: { vi: 'cleanse (Tịnh Hóa, gỡ hiệu ứng xấu)', en: 'cleanse (removes a harmful effect)' }, turns: 1, ratio: null, chance: 1 },
-  { kind: 'haste', label: { vi: 'haste (Ngự Phong)', en: 'haste (speeds up skills)' }, turns: 1, ratio: null, chance: 1 },
-  { kind: 'righteous', label: { vi: 'righteous (Chính Khí)', en: 'righteous (Righteous Qi)' }, turns: 3, ratio: null, chance: 1 },
-];
-
-const EFFECTS_WITHOUT_RATIO = new Set(EFFECT_PRESETS.filter((p) => p.ratio === null).map((p) => p.kind));
-
-export const effectHasRatio = (kind: string) => !EFFECTS_WITHOUT_RATIO.has(kind);
-
-/** Highest `ratio` of `reflect`. */
-export const REFLECT_RATIO_MAX = 0.5;
-
-/** Statuses the game lets `detonate` burst. */
-export const DETONATE_STATUSES = ['bleed', 'burn', 'poison'] as const;
-
-/** Effects that accept `kinds`, with the statuses each may name. The game drops an item that breaks this. */
-export const EFFECT_STATUSES: Record<string, readonly string[]> = {
-  detonate: DETONATE_STATUSES,
-  steal: ['empower', 'regen', 'endure', 'afterimage', 'charge', 'righteous'],
-};
-
-/** Effects whose `turns` the game fixes. Any other number makes it drop the content. */
-export const FIXED_EFFECT_TURNS: Record<string, number> = { afterimage: 1 };
-
-export function effectTurns(kind: string, turns: number): number {
-  return FIXED_EFFECT_TURNS[kind] ?? Math.max(1, Math.round(turns || 1));
-}
-
 /** Usual number of grid cells by grade (1 to 8), from the game's items. */
 const CELL_RANGES: Record<ItemRole, Array<[number, number]>> = {
   magic_tool: [[1, 2], [1, 3], [2, 4], [2, 4], [2, 6], [3, 6], [4, 8], [2, 5]],
@@ -368,11 +312,17 @@ export function roleOfDraft(item: ItemDraft): ItemRole {
   return itemRole(item.type, hasSkill(item));
 }
 
+/**
+ * Strength behind the limits of a grade. The game checks no grade 8 item, so it gets the limits of grade 7,
+ * which the grade 8 treasures and mind arts of the game all fit in.
+ */
+const limitStrength = (gradeNumber: number) => getGradeInfo(Math.min(gradeNumber, OFF_SCALE_GRADE - 1)).strength;
+
 const isTechnique = (role: ItemRole) => role === 'mind_art' || role === 'battle_art';
 
 /** Passive budget in points. The game only checks it on items without a skill. */
 export function passiveBudget(role: ItemRole, gradeNumber: number): number {
-  const base = MIND_ART_BUDGET * getGradeInfo(gradeNumber).strength;
+  const base = MIND_ART_BUDGET * limitStrength(gradeNumber);
   return isTechnique(role) ? base : base * TREASURE_BUDGET_RATIO;
 }
 
@@ -389,13 +339,19 @@ export const hasOwnLimit = (role: ItemRole, key: PassiveKey) =>
   key === 'spell_power' || (key === 'cultivation_speed' && isTechnique(role));
 
 export function standardSpiritualPower(role: ItemRole, gradeNumber: number): number {
-  const { strength } = getGradeInfo(gradeNumber);
+  const strength = limitStrength(gradeNumber);
   return isTechnique(role) ? strength : strength * TREASURE_SPIRIT_RATIO;
+}
+
+/** Accepted spiritual_power of a mind art. Grade 8 has only an upper limit. */
+export function spiritRange(role: ItemRole, gradeNumber: number, looser = 1): Range {
+  const standard = standardSpiritualPower(role, gradeNumber);
+  return { min: gradeNumber >= OFF_SCALE_GRADE ? 0 : standard * QUALITY_BAND.min, max: standard * QUALITY_BAND.max * looser };
 }
 
 /** Highest cultivation_speed of a mind art. */
 export function mindArtSpeedLimit(gradeNumber: number): number {
-  return MIND_ART_SPEED_RATIO * getGradeInfo(gradeNumber).strength * QUALITY_BAND.max;
+  return MIND_ART_SPEED_RATIO * limitStrength(gradeNumber) * QUALITY_BAND.max;
 }
 
 /** Truncates instead of rounding, so a limit shown to the user never lands above the real one. */
@@ -414,9 +370,16 @@ export function soloPassiveLimit(role: ItemRole, gradeNumber: number, key: Passi
   return floorNum(points / spec.cost, 3);
 }
 
+/** Budget points of one unit of `weapon_power`, the same as max_hp. */
+export const WEAPON_POWER_COST = 50;
+
+export type WeaponName = Exclude<WeaponKind, ''>;
+export const WEAPON_NAMES = WEAPON_KINDS.map((w) => w.value).filter((w): w is WeaponName => w !== '');
+
 export interface PassiveValues {
   passives: Partial<Record<PassiveKey, number>>;
   stats: Partial<Record<TestedStatKey, number>>;
+  weapons?: Partial<Record<WeaponName, number>>;
   spiritualPower: number;
 }
 
@@ -453,6 +416,7 @@ export function measurePassives(
     if (hasOwnLimit(role, spec.key)) continue;
     passivePoints += Math.max(0, values.passives[spec.key] ?? 0) * spec.cost;
   }
+  for (const kind of WEAPON_NAMES) passivePoints += Math.max(0, values.weapons?.[kind] ?? 0) * WEAPON_POWER_COST;
   let statPoints = 0;
   for (const spec of TESTED_STAT_SPECS) statPoints += Math.max(0, values.stats[spec.key] ?? 0);
 
@@ -497,6 +461,10 @@ export function draftPassives(item: ItemDraft): PassiveValues {
     const n = toNumber(item.testedStats[spec.key]);
     if (n !== 0) values.stats[spec.key] = n;
   }
+  for (const kind of WEAPON_NAMES) {
+    const n = toNumber(item.weaponPower[kind]);
+    if (n !== 0) values.weapons = { ...values.weapons, [kind]: n };
+  }
   return values;
 }
 
@@ -508,29 +476,34 @@ export function computePassiveBudget(item: ItemDraft): BudgetSummary {
  * Brings passives inside the limit. Character stats are whole numbers and are kept first;
  * the fractional passives share what is left.
  */
-export function fitPassives(role: ItemRole, gradeNumber: number, values: PassiveValues): PassiveValues {
+export function fitPassives(role: ItemRole, gradeNumber: number, values: PassiveValues, looser = 1): PassiveValues {
   const next: PassiveValues = {
     passives: { ...values.passives },
     stats: { ...values.stats },
+    ...(values.weapons ? { weapons: { ...values.weapons } } : {}),
     spiritualPower: values.spiritualPower,
   };
   if (isTechnique(role) && next.passives.cultivation_speed) {
     next.passives.cultivation_speed = Math.min(
       next.passives.cultivation_speed,
-      floorNum(mindArtSpeedLimit(gradeNumber), 4),
+      floorNum(mindArtSpeedLimit(gradeNumber) * looser, 4),
     );
   }
   if (next.passives.spell_power) {
-    next.passives.spell_power = Math.min(next.passives.spell_power, spellPowerLimit(role, gradeNumber));
+    next.passives.spell_power = Math.min(next.passives.spell_power, spellPowerLimit(role, gradeNumber) * looser);
   }
   if (!isTechnique(role) && next.spiritualPower > 0) {
     next.spiritualPower = Math.min(
       next.spiritualPower,
-      floorNum(standardSpiritualPower(role, gradeNumber) * QUALITY_BAND.max, 2),
+      floorNum(standardSpiritualPower(role, gradeNumber) * QUALITY_BAND.max * looser, 2),
     );
   }
 
-  let summary = measurePassives(role, gradeNumber, next);
+  for (const kind of WEAPON_NAMES) {
+    if (next.weapons?.[kind]) next.weapons[kind] = Math.min(next.weapons[kind]!, WEAPON_POWER_MAX);
+  }
+
+  let summary = measurePassives(role, gradeNumber, next, looser);
   if (!summary.isOverBudget) return next;
 
   const statRoom = 1 - summary.spiritualFraction;
@@ -543,7 +516,7 @@ export function fitPassives(role: ItemRole, gradeNumber: number, values: Passive
       if (scaled > 0) next.stats[spec.key] = scaled;
       else delete next.stats[spec.key];
     }
-    summary = measurePassives(role, gradeNumber, next);
+    summary = measurePassives(role, gradeNumber, next, looser);
   }
 
   const room = Math.max(0, 1 - summary.spiritualFraction - summary.testedStatFraction);
@@ -556,6 +529,13 @@ export function fitPassives(role: ItemRole, gradeNumber: number, values: Passive
       const scaled = floorNum(n * factor, 4);
       if (scaled > 0) next.passives[spec.key] = scaled;
       else delete next.passives[spec.key];
+    }
+    for (const kind of WEAPON_NAMES) {
+      const n = next.weapons?.[kind];
+      if (!n || n < 0) continue;
+      const scaled = floorNum(n * factor, 4);
+      if (scaled > 0) next.weapons![kind] = scaled;
+      else delete next.weapons![kind];
     }
   }
   return next;
@@ -574,10 +554,13 @@ export function autoScaleItemPassives(item: ItemDraft): ItemDraft {
     const n = fitted.stats[spec.key];
     testedStats[spec.key] = n === undefined ? '' : String(n);
   }
+  const weaponPower = { ...item.weaponPower };
+  for (const kind of WEAPON_NAMES) weaponPower[kind] = fitted.weapons?.[kind] === undefined ? '' : String(fitted.weapons[kind]);
   return {
     ...item,
     passives,
     testedStats,
+    weaponPower,
     spiritualPower: fitted.spiritualPower > 0 ? String(fitted.spiritualPower) : item.spiritualPower,
   };
 }
@@ -675,7 +658,9 @@ export function standardFee(gradeNumber: number, skillPower: number, skill: Skil
 
 export function feeRange(gradeNumber: number, skillPower: number, skill: SkillShape): Range {
   const fee = standardFee(gradeNumber, skillPower, skill);
-  return { min: roundNum(fee * (1 - FEE_TOLERANCE), 2), max: roundNum(fee * (1 + FEE_TOLERANCE), 2) };
+  // The fees of the game's grade 8 items lie further apart.
+  const tolerance = gradeNumber >= OFF_SCALE_GRADE ? FEE_TOLERANCE * 2 : FEE_TOLERANCE;
+  return { min: roundNum(fee * (1 - tolerance), 2), max: roundNum(fee * (1 + tolerance), 2) };
 }
 
 /** Whole-number fee when it stays inside the accepted range, otherwise one decimal. */
@@ -702,38 +687,73 @@ export function fitSkillPower(value: number, skill: SkillShape): number {
   );
 }
 
-export function draftSkillShape(item: ItemDraft): SkillShape {
-  const { skill } = item;
-  const extra = extraEffects(item);
-  const source = sourceSkill(item);
+export const listOf = (value: unknown): Loose[] => (Array.isArray(value) ? value : [value]).filter(isLoose);
+
+const numberOf = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** What makes a skill cheap or dear, read from the skill as the game writes it. */
+export function readSkillShape(skill: Loose): SkillShape {
+  const type = Array.isArray(skill.skill_type) ? skill.skill_type[0] : skill.skill_type;
   return {
-    skillType: skill.skill_type,
-    cooldown: skill.cooldown,
-    scope: skill.scope,
-    gainsIntent: positiveOrBlank(skill.charge) !== undefined,
-    controlChance: positiveOrBlank(skill.controlChance),
-    ...skillExtras(source),
-    effects: skill.effectKind
-      ? [{ kind: skill.effectKind, turns: effectTurns(skill.effectKind, skill.effectTurns), ratio: skill.effectRatio, chance: skill.effectChance }, ...extra]
-      : extra,
+    skillType: String(type ?? 'attack'),
+    cooldown: numberOf(skill.cooldown),
+    scope: String(skill.scope ?? ''),
+    gainsIntent: numberOf(skill.charge) > 0,
+    controlChance: skill.controlChance === undefined ? undefined : numberOf(skill.controlChance),
+    devours: Boolean(skill.devour),
+    triggersMarks: listOf(skill.markTriggers).length > 0,
+    effects: listOf(skill.effects).map((e) => ({
+      kind: String(e.kind ?? ''),
+      turns: e.turns === undefined ? 1 : numberOf(e.turns),
+      ratio: numberOf(e.ratio),
+      chance: e.chance === undefined ? 1 : numberOf(e.chance),
+    })),
   };
 }
 
-function sourceSkill(item: ItemDraft): Record<string, unknown> | undefined {
-  const raw = item.sourceEntry?.skills;
-  return (Array.isArray(raw) ? raw[0] : raw) as Record<string, unknown> | undefined;
+const splitTags = (tags: string) => tags.split(',').map((x) => sanitizeSlug(x, '')).filter(Boolean);
+
+/** The skill of a draft as the game writes it, except for power and fee, which depend on the grade. */
+export function draftSkill(item: ItemDraft): Loose {
+  const { skill } = item;
+  const controls = skill.skill_type === 'crowd_control';
+  const out: Loose = {
+    name: skill.name.trim(),
+    skill_type: skill.skill_type,
+    cooldown: Math.max(0, Math.round(skill.cooldown || 0)),
+    charge: positiveOrBlank(skill.charge),
+    burn: positiveOrBlank(skill.burn),
+    scope: skill.scope || undefined,
+    controlChance: controls ? positiveOrBlank(skill.controlChance) : undefined,
+    controlTurns: controls ? positiveOrBlank(skill.controlTurns) : undefined,
+    effects: skill.effects.length > 0 ? skill.effects : undefined,
+    ...skill.special,
+  };
+  for (const key of Object.keys(out)) if (out[key] === undefined) delete out[key];
+  return out;
 }
 
-/** Skill keys the form does not show but that lower the standard power. */
-export function skillExtras(skill: Record<string, unknown> | undefined): Pick<SkillShape, 'devours' | 'triggersMarks'> {
-  const marks = skill?.markTriggers;
-  return { devours: Boolean(skill?.devour), triggersMarks: Array.isArray(marks) ? marks.length > 0 : Boolean(marks) };
+/** Whether a skill only works on evil path items. */
+export const isEvilSkill = (skill: Loose) => EVIL_SKILL_KEYS.some((key) => key in skill) || tagsForSkill(skill).includes('demonic');
+
+/** Whether the item is on the evil path by its own tags and familiar, before the skill adds a tag. */
+export const isEvilDraft = (item: ItemDraft) => isEvilItem(splitTags(item.tags), [item.familiarKind]);
+
+/** The skill of a draft after the rules of the game have been applied. */
+export function fittedDraftSkill(item: ItemDraft): Loose {
+  const raw = draftSkill(item);
+  return fitSkill(raw, { label: '', grade: item.grade, evil: isEvilDraft(item) || isEvilSkill(raw) }, () => true);
 }
 
-/** Effects after the first of an imported skill; the form edits only the first. */
-export function extraEffects(item: ItemDraft): EffectShape[] {
-  const skill = sourceSkill(item);
-  return Array.isArray(skill?.effects) ? (skill.effects.slice(1) as EffectShape[]) : [];
+export const draftSkillShape = (item: ItemDraft): SkillShape => readSkillShape(fittedDraftSkill(item));
+
+/** Takes the parts of a written skill that the form edits as whole objects. */
+export function readSkillParts(skill: Loose): Pick<ItemDraft['skill'], 'effects' | 'special'> {
+  const effects = listOf(skill.effects).filter((e) => e.kind && !UNKNOWN_EFFECTS.includes(String(e.kind))) as ItemDraft['skill']['effects'];
+  return { effects, special: Object.fromEntries(SPECIAL_KEYS.filter((key) => skill[key] !== undefined).map((key) => [key, skill[key]])) };
 }
 
 // ---------------------------------------------------------------------------
@@ -747,12 +767,21 @@ export interface SetBudgetInput {
   passivePoints: number;
   combo: { power: number; shape: SkillShape } | null;
   momentumStacks: number;
+  /** Share taken by the skill bonus (`chieu_bo`), see setSkillBonusShare. */
+  bonusPoints?: number;
 }
+
+/** Usual numbers of `chieu_bo`, which raises every skill of the set's items: from the game's 45 sets. */
+export const SET_SKILL_BONUS = { uy: { min: 0.1, max: 0.2 }, phi: { min: 0.15, max: 0.25 }, hoi: { min: 1, max: 1 } };
+
+/** Share of the set budget a skill bonus takes. An estimate: the docs give no number for it. */
+export const setSkillBonusShare = (bonus: { uy: number; phi: number; hoi: number }) =>
+  bonus.uy + bonus.phi * 0.5 + bonus.hoi * 0.1;
 
 /** Set bonus as a share of the highest accepted total (1 = at the limit). */
 export function setBudgetFraction(input: SetBudgetInput): number {
   const allowed = SET_BUDGET_PER_PIECE * (input.pieces - 1) * PASSIVE_BAND.max;
-  let used = input.passivePoints / passiveBudget('treasure', input.minGrade);
+  let used = input.passivePoints / passiveBudget('treasure', input.minGrade) + (input.bonusPoints ?? 0);
   if (input.combo) {
     used +=
       SET_COMBO_SHARE *
@@ -808,6 +837,10 @@ export function computeUpgradeStages(modId: string, item: ItemDraft, slug = item
       const n = base.stats[spec.key];
       if (n !== undefined) values.stats[spec.key] = step === 0 ? n : Math.floor(n * mult + 1e-6);
     }
+    for (const kind of WEAPON_NAMES) {
+      const n = base.weapons?.[kind];
+      if (n !== undefined) values.weapons = { ...values.weapons, [kind]: step === 0 ? n : roundNum(n * mult, 4) };
+    }
     values.spiritualPower = step === 0 ? base.spiritualPower : roundNum(base.spiritualPower * mult, 2);
 
     let price: number;
@@ -819,20 +852,9 @@ export function computeUpgradeStages(modId: string, item: ItemDraft, slug = item
       realm = info.realm;
       // Grade 8 costs less than grade 7 in the game; an upgrade must never get cheaper.
       price = info.priceBase > previousPrice ? info.priceBase : Math.min(previousPrice + info.priceBase, info.priceRange.max);
-      // Grade 8 has no limits of its own. A grade 8 item is left as typed; an upgrade to it keeps the grade 7 limits.
-      const limitGrade = step > 0 ? Math.min(stageGrade, OFF_SCALE_GRADE - 1) : stageGrade;
-      if (limitGrade < OFF_SCALE_GRADE) {
-        values = fitPassives(role, limitGrade, values);
-        if (role === 'mind_art' && values.spiritualPower > 0) {
-          const standard = standardSpiritualPower(role, limitGrade);
-          values.spiritualPower = roundNum(
-            clampToRange(values.spiritualPower, {
-              min: standard * QUALITY_BAND.min,
-              max: standard * QUALITY_BAND.max,
-            }),
-            2,
-          );
-        }
+      values = fitPassives(role, stageGrade, values);
+      if (role === 'mind_art' && values.spiritualPower > 0) {
+        values.spiritualPower = roundNum(clampToRange(values.spiritualPower, spiritRange(role, stageGrade)), 2);
       }
       if (hasSkill(item)) {
         skillPower = fitSkillPower(item.skill.skill_power || SKILL_POWER_FALLBACK, shape);
@@ -992,6 +1014,9 @@ export function createDefaultItem(index = 1): ItemDraft {
       luck: '',
       agility: '',
     },
+    weaponPower: { sword: '', saber: '', heavy_weapon: '', hidden_weapon: '' },
+    schoolPassives: [],
+    traits: [],
     moreKeysYaml: '',
     skill: {
       name: 'Thanh Phong Trảm',
@@ -1002,13 +1027,10 @@ export function createDefaultItem(index = 1): ItemDraft {
       charge: '',
       burn: '',
       scope: '',
-      effectKind: 'afterimage',
-      detonateStatus: 'bleed',
       controlChance: '',
       controlTurns: '',
-      effectTurns: 1,
-      effectRatio: 0.3,
-      effectChance: 1,
+      effects: [{ kind: 'afterimage', turns: 1, ratio: 0.3, chance: 1 }],
+      special: {},
     },
     autoBalance: true,
     upgrades: 0,

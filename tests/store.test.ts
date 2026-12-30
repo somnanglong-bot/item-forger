@@ -11,8 +11,9 @@ const store = () => useForgeStore.getState();
 describe('drafts', () => {
   it('replaces a detonate status the game does not accept', () => {
     const [draft] = store().items;
-    const saved = upgradeSavedData({ items: [{ ...draft, skill: { ...draft.skill, detonateStatus: 'charge' as never } }] });
-    expect(saved.items![0].skill.detonateStatus).toBe('bleed');
+    const saved = upgradeSavedData({ items: [{ ...draft, skill: { ...draft.skill, effects: undefined, effectKind: 'detonate', effectTurns: 1, effectRatio: 0.8, effectChance: 1, detonateStatus: 'charge' } } as never] });
+    expect(saved.items![0].skill.effects).toEqual([{ kind: 'detonate', turns: 1, ratio: 0.8, chance: 1, kinds: ['bleed'] }]);
+    expect(saved.items![0].skill).not.toHaveProperty('effectKind');
   });
 
   beforeEach(() => store().resetAll());
@@ -82,11 +83,12 @@ describe('drafts', () => {
   it('opens drafts saved by the first version', () => {
     const { recipeMaterials: _, ...oldItem } = store().items[0];
     const saved = upgradeSavedData({
-      items: [{ ...oldItem, skill: { ...oldItem.skill, effectKind: 'stun', detonateStatus: 'chill' as never } } as never],
-      setDraft: { selectedItemIds: ['item.vi_du_thanh_phong_kiem'] } as never,
+      items: [{ ...oldItem, skill: { ...oldItem.skill, effects: undefined, effectKind: 'stun', detonateStatus: 'chill' as never } } as never],
+      setDraft: { selectedItemIds: ['item.vi_du_thanh_phong_kiem'], comboEffectKind: 'burn', comboEffectTurns: 2, comboEffectRatio: 0.2, comboEffectChance: 0.5 } as never,
     });
     expect(saved.items![0].recipeMaterials).toBeDefined();
-    expect(saved.items![0].skill.effectKind).toBe('');
+    expect(saved.items![0].skill.effects).toEqual([]);
+    expect(saved.setDraft!.comboEffects).toEqual([{ kind: 'burn', turns: 2, ratio: 0.2, chance: 0.5 }]);
     expect(saved.selectedUid).toBe(oldItem.uid);
     const members = resolveSetMembers(saved.setDraft!, listSetCandidates(store().meta, saved.items!, []));
     expect(members.map((m) => m.fullId)).toEqual(['item.vi_du_thanh_phong_kiem']);

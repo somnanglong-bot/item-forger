@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "item-forge",
+  "compatibility_date": "2026-12-17",
+  // Static site only: there is no Worker script, just the built files.
+  "assets": {
+    "directory": "./dist"
+  },
+  // Needed by "wrangler preview", which Cloudflare runs for pull requests. It may stay empty.
+  "previews": {}
+}

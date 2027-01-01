@@ -234,12 +234,12 @@ Lỗi nội dung (items/...yaml): có mục thiếu id`}
                   report.editable
                     ? undefined
                     : t(
-                        'Mod này không có pháp khí hoặc công pháp viết bằng khóa tiếng Anh để sửa.',
-                        'This mod has no artifact or technique with English keys to edit.',
+                        'Mod này không có nội dung viết bằng khóa tiếng Anh để sửa.',
+                        'This mod has no content with English keys to edit.',
                       )
                 }
                 onClick={async () => {
-                  const question = t('Mở mod này sẽ thay các vật phẩm đang soạn. Tiếp tục?', 'Opening this mod replaces the items you are working on. Continue?');
+                  const question = t('Mở mod này sẽ thay mọi thứ đang soạn. Tiếp tục?', 'Opening this mod replaces everything you are working on. Continue?');
                   if (await confirmDialog(question)) loadFixedModIntoForge(report);
                 }}
                 className="disabled:opacity-40 inline-flex items-center gap-1.5 rounded-lg border border-ink/20 bg-paper-card px-3 py-2 text-xs font-semibold text-ink hover:bg-white"

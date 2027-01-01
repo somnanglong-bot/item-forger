@@ -3,6 +3,7 @@ import { createJSONStorage, persist, type StateStorage } from 'zustand/middlewar
 import { del, get, set } from 'idb-keyval';
 import type {
   CarriedPackage,
+  ContentDraft,
   FixReport,
   ImportedModItem,
   ItemDraft,
@@ -13,6 +14,7 @@ import type {
 } from '../core/types';
 import { type Lang, detectLang, t } from '../core/i18n';
 import {
+  assignSlugs,
   autoScaleItemPassives,
   createDefaultItem,
   createDefaultMindArt,
@@ -22,6 +24,7 @@ import {
   readSkillParts,
   uniqueSlug,
 } from '../core/rules/gameRules';
+import { renameRefs } from '../core/content/drafts';
 import { DETONATE_STATUSES, effectHasRatio, effectRule, schoolPassivesOf } from '../core/rules/skillRules';
 
 const idbStorage: StateStorage = {
@@ -85,6 +88,9 @@ interface ForgeData {
   selectedUid: string;
   setDraft: SetDraft;
   importedItems: ImportedModItem[];
+  /** Events, enemies, recipes and every other kind of entry. */
+  contents: ContentDraft[];
+  selectedContent: string;
   /** Parts of an opened mod that the forge keeps but does not edit. */
   carried: CarriedPackage | null;
 }
@@ -108,6 +114,14 @@ interface ForgeStoreState extends ForgeData {
   updateItem: (uid: string, updater: (prev: ItemDraft) => ItemDraft) => void;
   autoScaleSelectedPassives: () => void;
 
+  selectContent: (uid: string) => void;
+  addContents: (drafts: ContentDraft[]) => void;
+  duplicateContent: (uid: string, id: string) => void;
+  deleteContent: (uid: string) => void;
+  updateContent: (uid: string, patch: Partial<ContentDraft>) => void;
+  /** Gives an entry a new id and follows it through every other entry. */
+  renameContent: (uid: string, id: string) => void;
+
   updateSetDraft: (patch: Partial<SetDraft>) => void;
   /** `aliases` are other references to the same item, such as the plain id stored by older versions. */
   toggleSetItem: (ref: string, aliases?: string[]) => void;
@@ -126,8 +140,25 @@ function freshData(): Omit<ForgeData, 'lang' | 'activeTab'> {
     selectedUid: item.uid,
     setDraft: DEFAULT_SET,
     importedItems: [],
+    contents: [],
+    selectedContent: '',
     carried: null,
   };
+}
+
+/** Keeps the entries pointing at forged items whose id changed. */
+function followSlugs(contents: ContentDraft[], before: ItemDraft[], after: ItemDraft[]): ContentDraft[] {
+  const old = assignSlugs(before).slugs;
+  const now = assignSlugs(after).slugs;
+  const moved = [...old].filter(([uid, slug]) => now.has(uid) && now.get(uid) !== slug);
+  // By way of a unique name, so two items can swap ids.
+  return moved.length === 0 || contents.length === 0
+    ? contents
+    : contents.map((c) => {
+        let data = moved.reduce((d, [uid, slug]) => renameRefs(d, `item.%mod%_${slug}`, `item.@${uid}`), c.data);
+        data = moved.reduce((d, [uid]) => renameRefs(d, `item.@${uid}`, `item.%mod%_${now.get(uid)}`), data);
+        return { ...c, data };
+      });
 }
 
 /** Takes the single effect older versions stored in separate fields out of a saved draft. */
@@ -178,9 +209,9 @@ export function upgradeSavedData(saved: Partial<ForgeData>): Partial<ForgeData> 
     };
   });
   const result: Partial<ForgeData> = { ...saved };
-  if (items.length > 0) {
+  if (saved.items) {
     result.items = items;
-    if (!items.some((x) => x.uid === saved.selectedUid)) result.selectedUid = items[0].uid;
+    if (!items.some((x) => x.uid === saved.selectedUid)) result.selectedUid = items[0]?.uid ?? '';
   } else {
     delete result.items;
     delete result.selectedUid;
@@ -230,11 +261,10 @@ export const useForgeStore = create<ForgeStoreState>()(
 
       deleteItem: (uid) =>
         setState((s) => {
-          if (s.items.length <= 1) return s;
           const items = s.items.filter((x) => x.uid !== uid);
           return {
             items,
-            selectedUid: s.selectedUid === uid ? items[0].uid : s.selectedUid,
+            selectedUid: s.selectedUid === uid ? (items[0]?.uid ?? '') : s.selectedUid,
             setDraft: {
               ...s.setDraft,
               selectedItemIds: s.setDraft.selectedItemIds.filter((ref) => !ref.startsWith(`${uid}#`)),
@@ -243,14 +273,51 @@ export const useForgeStore = create<ForgeStoreState>()(
         }),
 
       updateItem: (uid, updater) =>
-        setState((s) => ({
-          items: s.items.map((item) => (item.uid === uid ? updater(item) : item)),
-        })),
+        setState((s) => {
+          const items = s.items.map((item) => (item.uid === uid ? updater(item) : item));
+          return { items, contents: followSlugs(s.contents, s.items, items) };
+        }),
 
       autoScaleSelectedPassives: () =>
         setState((s) => ({
           items: s.items.map((item) => (item.uid === s.selectedUid ? autoScaleItemPassives(item) : item)),
         })),
+
+      selectContent: (selectedContent) => setState({ selectedContent }),
+
+      addContents: (drafts) => setState((s) => ({ contents: [...s.contents, ...drafts], selectedContent: drafts[0]?.uid ?? s.selectedContent })),
+
+      duplicateContent: (uid, id) =>
+        setState((s) => {
+          const src = s.contents.find((x) => x.uid === uid);
+          if (!src) return s;
+          const copy: ContentDraft = { uid: newUid(), patch: src.patch, icon: src.icon, data: { ...structuredClone(src.data), id } };
+          return { contents: [...s.contents, copy], selectedContent: copy.uid };
+        }),
+
+      deleteContent: (uid) =>
+        setState((s) => {
+          const index = s.contents.findIndex((x) => x.uid === uid);
+          const contents = s.contents.filter((x) => x.uid !== uid);
+          const next = contents[Math.min(index, contents.length - 1)]?.uid ?? '';
+          return { contents, selectedContent: s.selectedContent === uid ? next : s.selectedContent };
+        }),
+
+      updateContent: (uid, patch) => setState((s) => ({ contents: s.contents.map((c) => (c.uid === uid ? { ...c, ...patch } : c)) })),
+
+      renameContent: (uid, id) =>
+        setState((s) => {
+          const own = s.contents.find((c) => c.uid === uid);
+          const old = String(own?.data.id ?? '');
+          if (!own || old === id) return s;
+          const shared = own.patch || s.contents.some((c) => c.uid !== uid && c.data.id === old);
+          return {
+            contents: s.contents.map((c) => {
+              if (c.uid === uid) return { ...c, data: { ...(shared ? c.data : renameRefs(c.data, old, id)), id } };
+              return shared ? c : { ...c, data: renameRefs(c.data, old, id) };
+            }),
+          };
+        }),
 
       updateSetDraft: (patch) => setState((s) => ({ setDraft: { ...s.setDraft, ...patch } })),
 
@@ -280,14 +347,16 @@ export const useForgeStore = create<ForgeStoreState>()(
 
       loadFixedModIntoForge: (report) =>
         setState((s) => {
-          if (report.parsedItems.length === 0) return s;
+          if (!report.editable) return s;
           return {
             meta: report.parsedMeta,
             items: report.parsedItems,
-            selectedUid: report.parsedItems[0].uid,
+            selectedUid: report.parsedItems[0]?.uid ?? '',
+            contents: report.parsedContents,
+            selectedContent: report.parsedContents[0]?.uid ?? '',
             carried: report.carried,
             setDraft: { ...s.setDraft, selectedItemIds: [] },
-            activeTab: 'forge',
+            activeTab: report.parsedItems.length > 0 ? 'forge' : 'content',
           };
         }),
 

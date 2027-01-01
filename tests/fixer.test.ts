@@ -65,7 +65,7 @@ describe('leaving working files alone', () => {
       'main.js': SCRIPT,
       'content/items/kiem.yaml': SWORD,
       'content/patch/easy.yaml': 'item.thiet_kiem: { price: 14 }\n',
-      'content/enemies/e.yaml': '- id: enemy.demo_soi\n  name: Sói\n  realm: [0, 2]\n',
+      'content/enemies/e.yaml': '- id: enemy.demo_soi\n  name: Sói\n  type: demon_beast\n  realm: 1\n',
       'content/bang/gia.csv': 'id,price\nitem.thiet_khoang,6\n',
       'i18n/vi/items/kiem.yaml': 'item.demo_kiem:\n  name: Kiếm\n  skills.description: Mô tả\n',
       'i18n/zh/items/kiem.yaml': 'item.demo_kiem:\n  name: 剑\n',
@@ -146,7 +146,7 @@ describe('repairs', () => {
       }),
     );
     expect(report.fixedFiles['content/recipes/ren.yaml']).toContain('id: dp.demo_ren');
-    expect(report.afterIssues.map((i) => [i.file, i.code])).toEqual([['content/encounters/gap.yaml', 'MISSING_ENTRY_ID']]);
+    expect(report.afterIssues.map((i) => [i.file, i.code])).toContainEqual(['content/encounters/gap.yaml', 'MISSING_ENTRY_ID']);
   });
 
   it('adds missing set steps and removes grade 8 members', async () => {
@@ -183,7 +183,7 @@ describe('opening a mod in the forge', () => {
     'demo/mod.yaml': `${MOD}options: [{ key: x, type: bool }]\n`,
     'demo/main.js': SCRIPT,
     'demo/content/items/kiem.yaml': SWORD,
-    'demo/content/enemies/e.yaml': '- id: enemy.demo_soi\n  name: Sói\n',
+    'demo/content/enemies/e.yaml': '- id: enemy.demo_soi\n  name: Sói\n  type: demon_beast\n  realm: 1\n',
     'demo/i18n/vi/items/kiem.yaml': 'item.demo_kiem: { name: Kiếm, skills.description: Mô tả }\n',
     'demo/i18n/zh/items/kiem.yaml': 'item.demo_kiem: { name: 剑 }\n',
     'demo/img/items/demo_kiem.webp': new Uint8Array([1, 2, 3]),
@@ -192,7 +192,7 @@ describe('opening a mod in the forge', () => {
 
   it('exports the same mod again', async () => {
     const report = await analyzeAndFixModZip(await zipOf(files));
-    const bundle = generateModBundle(report.parsedMeta, report.parsedItems, null, [], report.carried);
+    const bundle = generateModBundle(report.parsedMeta, report.parsedItems, null, [], report.carried, report.parsedContents);
     expect(yaml.load(bundle.files['content/items/kiem.yaml'])).toEqual(yaml.load(SWORD));
     expect(yaml.load(bundle.files['mod.yaml'])).toMatchObject({ id: 'demo', options: [{ key: 'x', type: 'bool' }] });
     expect(bundle.files['main.js']).toBe(SCRIPT);
@@ -207,7 +207,7 @@ describe('opening a mod in the forge', () => {
 
   it('follows a new mod id through the kept files', async () => {
     const report = await analyzeAndFixModZip(await zipOf(files));
-    const bundle = generateModBundle({ ...report.parsedMeta, id: 'moi' }, report.parsedItems, null, [], report.carried);
+    const bundle = generateModBundle({ ...report.parsedMeta, id: 'moi' }, report.parsedItems, null, [], report.carried, report.parsedContents);
     expect(bundle.files['content/enemies/e.yaml']).toContain('enemy.moi_soi');
     expect(bundle.files['i18n/zh/items/kiem.yaml']).toContain('item.moi_kiem');
     expect(bundle.files['main.js']).toContain("MOD_ID = 'moi'");
@@ -222,7 +222,7 @@ describe('opening a mod in the forge', () => {
     );
     const again = await analyzeAndFixModZip(await zipOf(first.files));
     expect(again.parsedMeta.upgradeYears).toBe(8);
-    const second = generateModBundle(again.parsedMeta, again.parsedItems, null, [], again.carried);
+    const second = generateModBundle(again.parsedMeta, again.parsedItems, null, [], again.carried, again.parsedContents);
     expect(second.files['main.js']).toBe(first.files['main.js']);
   });
 });

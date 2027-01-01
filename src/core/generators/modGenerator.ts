@@ -579,7 +579,7 @@ export function generateModBundle(
   }
 
   // Entries of every other kind
-  const built = buildContents(safeMod, contents, { others: readPackEntries(files), extraIds: carriedIds(files, script), corrections });
+  const built = buildContents(safeMod, contents, { others: contents.length > 0 ? readPackEntries(files) : [], extraIds: carriedIds(files, script), corrections });
   issues.push(...built.issues);
   for (const [path, entries] of built.files) {
     const keep = path in (carried?.files ?? {}) ? safeLoad(files[path]) : undefined;

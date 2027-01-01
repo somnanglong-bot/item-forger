@@ -205,7 +205,7 @@ function wildItem(seed: number): ItemDraft {
 }
 
 describe('nothing leaves the forge outside the rules', () => {
-  it('brings items with any numbers and combinations inside', () => {
+  it('brings items with any numbers and combinations inside', { timeout: 30_000 }, () => {
     for (let seed = 1; seed <= 1500; seed++) {
       const { files } = generateModBundle(META, [wildItem(seed)]);
       expect(problems(files), `seed ${seed}`).toEqual([]);

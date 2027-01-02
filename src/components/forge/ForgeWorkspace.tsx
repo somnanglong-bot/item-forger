@@ -457,6 +457,14 @@ function ItemForge() {
             <Field
               label={t('Hệ', 'Element')}
               tip={t('Hệ của vật phẩm. neutral là không hệ.', 'The item’s element. neutral means no particular element.')}
+              hint={
+                item.element === 'light'
+                  ? t(
+                      'Quang Hoa: chiêu công mạnh thêm 10% mỗi loại hiệu ứng tốt trên người, kể cả thuẫn, tối đa 3 loại. Quang và Ám khắc nhau.',
+                      'Radiance: attack skills deal 10% more per kind of buff on you, shields included, up to 3. Light and dark counter each other.',
+                    )
+                  : undefined
+              }
             >
               <select
                 className="field-input"

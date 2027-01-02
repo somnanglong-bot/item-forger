@@ -82,7 +82,7 @@ const EFFECT_TEXT: Record<string, Text> = {
 };
 
 const VALUE_VI: Record<string, string> = Object.fromEntries(
-  `metal Kim|wood Mộc|water Thủy|fire Hỏa|earth Thổ|lightning Lôi|ice Băng|wind Phong|dark Âm|neutral Vô sắc
+  `metal Kim|wood Mộc|water Thủy|fire Hỏa|earth Thổ|lightning Lôi|ice Băng|wind Phong|dark Âm|light Quang|neutral Vô sắc
 pill Đan dược|herb Linh dược|material Nguyên liệu|beast_material Yêu tài|technique Công pháp|artifact Pháp khí|talisman Phù lục|recipe Bí phương|storage Túi trữ vật|tool Dụng cụ|vehicle Phương tiện
 exotic_flame Dị hỏa|specialty Đặc sản|token Lệnh bài|formation_glyph Trận văn|beast_egg Trứng, ấu trùng|formation_plate Trận bàn|puppet_part Bộ phận khôi lỗi|other Khác
 attack Công|defense Thủ|healing Hồi phục|crowd_control Khống chế|self Bản thân|allies Đồng minh|single Một mục tiêu|spread Lan|all Tất cả|weakest Kẻ yếu nhất

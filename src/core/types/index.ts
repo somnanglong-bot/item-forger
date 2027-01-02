@@ -12,7 +12,8 @@ export type ElementKind =
   | 'lightning'
   | 'ice'
   | 'wind'
-  | 'dark';
+  | 'dark'
+  | 'light';
 
 export type WeaponKind = '' | 'sword' | 'saber' | 'heavy_weapon' | 'hidden_weapon';
 

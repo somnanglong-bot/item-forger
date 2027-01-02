@@ -1,5 +1,8 @@
 export type WorkspaceTab = 'forge' | 'set' | 'content' | 'handbook' | 'checker';
 
+/** What the first tab forges: items on their own, or items that form a set. */
+export type ForgeMode = 'items' | 'set';
+
 export type ItemCategory = 'artifact' | 'technique';
 
 export type ElementKind =

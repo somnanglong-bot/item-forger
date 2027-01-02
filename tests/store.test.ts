@@ -93,4 +93,58 @@ describe('drafts', () => {
     const members = resolveSetMembers(saved.setDraft!, listSetCandidates(store().meta, saved.items!, []));
     expect(members.map((m) => m.fullId)).toEqual(['item.vi_du_thanh_phong_kiem']);
   });
+
+  describe('forging a set directly', () => {
+    const refs = () => store().setDraft.selectedItemIds;
+
+    it('exports the forged items and their set in one mod, without any zip', () => {
+      store().setForgeMode('set');
+      store().addItem();
+      store().addItem('treasure');
+      const { items, meta, setDraft } = store();
+      expect(refs()).toEqual(items.map((x) => `${x.uid}#0`));
+      const bundle = generateModBundle(meta, items, setDraft);
+      const [set] = yaml.load(bundle.files['content/sets/thanh_phong_bo.yaml']) as Record<string, unknown>[];
+      expect(set.set_items).toEqual(bundle.itemIds);
+      expect(validateModFiles(bundle.files).filter((i) => i.severity === 'error')).toEqual([]);
+    });
+
+    it('keeps the set while separate items are forged, and new items stay out of it', () => {
+      store().setForgeMode('set');
+      store().addItem();
+      const before = refs();
+      store().setForgeMode('items');
+      store().addItem();
+      expect(refs()).toEqual(before);
+      store().setForgeMode('set');
+      expect(refs()).toEqual(before);
+    });
+
+    it('never takes more than five items and never one of grade 8', () => {
+      store().updateItem(store().items[0].uid, (x) => ({ ...x, grade: 8 }));
+      store().setForgeMode('set');
+      expect(refs()).toEqual([]);
+      for (let n = 0; n < 6; n++) store().addItem();
+      expect(refs()).toHaveLength(5);
+    });
+
+    it('keeps the chosen version in place, also when its upgrades are removed', () => {
+      const { uid } = store().items[0];
+      store().updateItem(uid, (x) => ({ ...x, upgrades: 3 }));
+      store().setForgeMode('set');
+      store().addItem();
+      store().setPiece(uid, 3);
+      expect(refs()[0]).toBe(`${uid}#3`);
+      store().updateItem(uid, (x) => ({ ...x, upgrades: 1 }));
+      expect(refs()[0]).toBe(`${uid}#1`);
+      store().setPiece(uid, null);
+      expect(refs()).toHaveLength(1);
+    });
+
+    it('still exports the set of a draft saved by an older version', () => {
+      const { items, setDraft } = store();
+      expect(upgradeSavedData({ items, setDraft: { ...setDraft, selectedItemIds: ['a#0', 'b#0'] } }).forgeMode).toBe('set');
+      expect(upgradeSavedData({ items, setDraft }).forgeMode).toBe('items');
+    });
+  });
 });

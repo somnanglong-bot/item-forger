@@ -11,7 +11,7 @@ import type { WorkspaceTab } from '@/core/types';
 
 const TABS: Array<{ id: WorkspaceTab; label: Text; icon: typeof Hammer }> = [
   { id: 'forge', label: { vi: '1. Luyện vật phẩm', en: '1. Forge items' }, icon: Hammer },
-  { id: 'set', label: { vi: '2. Ghép bộ', en: '2. Build a set' }, icon: Layers },
+  { id: 'set', label: { vi: '2. Ghép bộ từ mod .zip', en: '2. Build a set from zips' }, icon: Layers },
   { id: 'content', label: { vi: '3. Sự kiện, kẻ địch và hơn nữa', en: '3. Events, enemies and more' }, icon: ScrollText },
   { id: 'handbook', label: { vi: '4. Cẩm nang', en: '4. Handbook' }, icon: BookOpen },
   { id: 'checker', label: { vi: '5. Kiểm tra mod có sẵn', en: '5. Check an existing mod' }, icon: ShieldCheck },

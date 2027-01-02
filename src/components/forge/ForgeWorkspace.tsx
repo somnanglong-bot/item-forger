@@ -60,7 +60,7 @@ import {
 } from '@/core/rules/skillRules';
 import { buildSetFiles, listSetCandidates, missingTags, parseMoreKeys, resolveSetMembers } from '@/core/generators/modGenerator';
 import { validateModFiles } from '@/core/validator/modValidator';
-import { processUploadedIcon } from '@/core/media/webpOptimizer';
+import { EXPORT_MAX_BYTES, processUploadedIcon } from '@/core/media/webpOptimizer';
 import type {
   BattleSkillDraft,
   ElementKind,
@@ -675,7 +675,7 @@ function ItemForge() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="field-label mb-0">
                 <ImageIcon className="h-3.5 w-3.5 text-gold" />
-                {t('Icon (webp hoặc png, tối đa 1 MB)', 'Icon (webp or png, max 1 MB)')}
+                {t('Icon (webp hoặc png, tối đa 10 MB)', 'Icon (webp or png, max 10 MB)')}
               </div>
               <label className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
                 <input
@@ -686,6 +686,15 @@ function ItemForge() {
                 {t('Tự thu về webp 128×128, tối đa 70 kB', 'Shrink to a 128×128 webp of at most 70 kB')}
               </label>
             </div>
+
+            {!autoOptimizeIcon && (
+              <p className="mt-1 text-[11px] text-ink-muted">
+                {t(
+                  'Ảnh trên 1 MB được chuyển thành webp dưới 1 MB, vì game cảnh báo khi ảnh trong mod lớn hơn mức đó.',
+                  'An image over 1 MB is converted to a webp under 1 MB, because the game warns about larger images in a mod.',
+                )}
+              </p>
+            )}
 
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <label className="cursor-pointer rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-paper focus-within:ring-2 focus-within:ring-vermilion/40">
@@ -706,7 +715,7 @@ function ItemForge() {
                   />
                   <div className="text-[11px]">
                     <div className="font-mono font-semibold text-ink">{item.icon.filename}</div>
-                    <div className={item.icon.sizeBytes <= 1024 * 1024 ? 'font-semibold text-jade' : 'font-semibold text-vermilion'}>
+                    <div className={item.icon.sizeBytes <= EXPORT_MAX_BYTES ? 'font-semibold text-jade' : 'font-semibold text-vermilion'}>
                       {(item.icon.sizeBytes / 1024).toFixed(1)} kB
                     </div>
                   </div>

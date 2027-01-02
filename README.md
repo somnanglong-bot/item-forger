@@ -8,7 +8,7 @@ The interface is available in English and Vietnamese (switch at the top right).
 
 1. **Forge items**
    - Four item types: pháp khí and đấu pháp have a battle skill; bảo vật and tâm pháp have none and give spiritual power and passives. A tâm pháp can also unlock a familiar kind, such as ghosts for luyện hồn.
-   - Skills carry up to two of the game's 20 effects, with their options (stacks, whole side, which status to burst or steal, which mark to place), and special rules: pierce, devour, mark bursts, consuming stacks, conditional bonuses (`bonusIf`), acting first, lasting shields, demon form, blood essence, edicts and familiar commands. The export adds the tag a rule needs.
+   - Skills carry up to two of the game's 21 effects, with their options (stacks, whole side, which status to burst or steal, which mark to place), and special rules: pierce, devour, mark bursts, consuming stacks, conditional bonuses (`bonusIf`), acting first, lasting shields, demon form, blood essence, edicts and familiar commands. The export adds the tag a rule needs.
    - Items take up to three traits (`traits`: when something happens, do something), power for one weapon kind (`weapon_power`) and school passives (`school_passive`).
    - Several items per mod, a 5×5 meridian grid, icons shrunk to 128×128 `.webp`, and drafts saved in the browser.
    - Every field shows the limit the game applies. Passives and character stats share one budget per grade, except `spell_power`, which has its own limit; `skill_power` depends on cooldown, targets and effects; `fee` depends on grade and power.
@@ -25,7 +25,7 @@ The interface is available in English and Vietnamese (switch at the top right).
 3. **Events, enemies and more**
    - Every kind of content a mod can hold: 58 kinds, from events, chains, secret realms, enemies and their skills to recipes, all item types, loot tables, characters, dialogue, origins, titles and maps.
    - Starting points for the common ones (a find, a fight, a check, a shop, a bounty, an ambush, a boss with its skill, a pill with its recipe, a whole secret realm…), a blank entry for every other kind, and changes to an entry of the base game (`patch` in `mod.yaml`).
-   - The form is built from the game's own types: required fields, allowed values, 280 effects and 235 conditions, each with its explanation. Any entry can also be edited as YAML.
+   - The form is built from the game's own types: required fields, allowed values, 307 effects and 257 conditions, each with its explanation. Any entry can also be edited as YAML.
    - Entries that refer to each other follow a new id or mod id. Numbers outside the limits are corrected and listed. An entry the game would refuse is left out of the export, with the reason, because one bad entry costs a mod all its content.
 
 4. **Handbook**
@@ -53,7 +53,9 @@ These values come from the wiki because the docs do not state them:
 - **Effects, skill rules and traits** (`src/core/rules/skillRules.ts`). What the game refuses comes from the mod docs. The usual ranges are the lowest and highest numbers in the 732 skills and 267 items with traits; the game does not check them.
 - **Grade 8.** The game does not check it, so the app applies the limits of grade 7, with a little more room for skill power and fee.
 
-The structure of all other kinds (`src/core/content/catalogData.ts`) is generated from the official mod template of game version 0.3.5h. To update it, unzip a newer template and run `node scripts/build-content-catalog.mjs <template folder>`.
+**Light** (`light`, based on fire). The element, Radiance and the effect `illuminated` come from the mod template of game version 0.3.7e, and the usual numbers from its 27 Light items. The app does not enforce the Radiance bonus: the game adds it in battle.
+
+The structure of all other kinds (`src/core/content/catalogData.ts`) is generated from the official mod template of game version 0.3.7e. To update it, unzip a newer template and run `node scripts/build-content-catalog.mjs <template folder>`.
 
 Not covered: balance constants, mod options, themes and JavaScript hooks. The app does not know the ids of the base game, so it cannot tell whether such an id exists.
 

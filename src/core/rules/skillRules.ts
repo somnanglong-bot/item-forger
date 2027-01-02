@@ -63,6 +63,8 @@ export const EFFECT_RULES: EffectRule[] = [
   { kind: 'sunder', label: { vi: 'sunder (Phá Giáp)', en: 'sunder (armor break)' }, harm: true, turns: [2, 3], ratio: [0.1, 0.15], chance: [0.4, 0.75], usual: [2, 0.1, 0.5], stacks: true },
   { kind: 'decay', label: { vi: 'decay (Tuyệt Hồi, giảm hồi phục)', en: 'decay (reduces healing)' }, harm: true, turns: [2, 3], ratio: [0.2, 0.3], chance: [0.4, 0.75], usual: [2, 0.25, 0.6], stacks: true },
   { kind: 'shieldBreak', label: { vi: 'shieldBreak (Phá Thuẫn)', en: 'shieldBreak (tears shields)' }, harm: true, turns: [2, 2], ratio: [0.3, 0.5], chance: [0.5, 0.75], usual: [2, 0.4, 0.6] },
+  // From the five Light items of game version 0.3.7e.
+  { kind: 'illuminated', label: { vi: 'illuminated (Chiếu Rọi, địch không nhận thêm hiệu ứng tốt)', en: 'illuminated (the enemy gains no new buffs)' }, harm: true, turns: [2, 2], ratio: null, chance: [0.6, 0.65], usual: [2, 0, 0.6] },
   { kind: 'slow', label: { vi: 'slow (Chậm Chiêu)', en: 'slow (delays skills)' }, harm: true, turns: [1, 1], ratio: null, chance: [0.4, 0.75], usual: [1, 0, 0.5] },
   { kind: 'steal', label: { vi: 'steal (Đoạt Linh, cướp hiệu ứng tốt)', en: 'steal (takes a buff)' }, harm: true, turns: [1, 1], ratio: null, chance: [0.4, 0.7], usual: [1, 0, 0.6], count: true },
   { kind: 'mark', label: { vi: 'mark (đặt Ấn ký)', en: 'mark (places a mark)' }, harm: true, turns: [2, 3], ratio: [0.2, 0.5], chance: [0.35, 0.75], usual: [2, 0.3, 0.7] },
@@ -71,10 +73,10 @@ export const EFFECT_RULES: EffectRule[] = [
   { kind: 'regen', label: { vi: 'regen (Hồi Xuân, hồi mỗi lượt)', en: 'regen (heals each turn)' }, harm: false, turns: [2, 3], ratio: [0.2, 0.3], chance: ALWAYS, usual: [2, 0.2, 1], allies: true },
   { kind: 'endure', label: { vi: 'endure (Bất Khuất, tăng hộ thể)', en: 'endure (raises body guard, survives a deadly hit)' }, harm: false, turns: [2, 2], ratio: [0.05, 0.3], chance: ALWAYS, usual: [2, 0.25, 1], allies: true },
   { kind: 'empower', label: { vi: 'empower (Cường Hóa quyền cước)', en: 'empower (stronger fists)' }, harm: false, turns: [2, 2], ratio: [0.2, 0.3], chance: ALWAYS, usual: [2, 0.3, 1], allies: true },
-  { kind: 'charge', label: { vi: 'charge (Tụ Thế, chiêu sau mạnh hơn)', en: 'charge (the next skill hits harder)' }, harm: false, turns: [2, 2], ratio: [0.35, 0.5], chance: ALWAYS, usual: [2, 0.35, 1] },
+  { kind: 'charge', label: { vi: 'charge (Tụ Thế, chiêu sau mạnh hơn)', en: 'charge (the next skill hits harder)' }, harm: false, turns: [2, 2], ratio: [0.3, 0.5], chance: ALWAYS, usual: [2, 0.35, 1] },
   { kind: 'reflect', label: { vi: 'reflect (Phản Đòn)', en: 'reflect (returns damage)' }, harm: false, turns: [2, 3], ratio: [0.15, 0.3], chance: ALWAYS, usual: [2, 0.25, 1] },
   { kind: 'cleanse', label: { vi: 'cleanse (Tịnh Hóa, gỡ hiệu ứng xấu)', en: 'cleanse (removes harmful effects)' }, harm: false, turns: [1, 1], ratio: null, chance: ALWAYS, usual: [1, 0, 1], count: true, allies: true },
-  { kind: 'haste', label: { vi: 'haste (Ngự Phong)', en: 'haste (speeds up skills)' }, harm: false, turns: [1, 1], ratio: null, chance: ALWAYS, usual: [1, 0, 1], allies: true },
+  { kind: 'haste', label: { vi: 'haste (Ngự Phong)', en: 'haste (speeds up skills)' }, harm: false, turns: [1, 2], ratio: null, chance: ALWAYS, usual: [1, 0, 1], allies: true },
   { kind: 'righteous', label: { vi: 'righteous (Chính Khí)', en: 'righteous (Righteous Qi)' }, harm: false, turns: [3, 3], ratio: null, chance: ALWAYS, usual: [3, 0, 1], allies: true },
 ];
 

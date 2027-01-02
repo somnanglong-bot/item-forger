@@ -68,9 +68,9 @@ const program = ts.createProgram([file], { noLib: false, types: [], skipLibCheck
 const checker = program.getTypeChecker();
 const source = program.getSourceFile(file);
 const wanted = {
-  ev: 'EncounterDef', item: 'ItemDef', enemy: 'EnemyDef', origin: 'OriginDef', chain: 'ChainDef', noi: 'NoiChonDef', world: 'TheCucDef', quoc: 'QuocGiaDef',
-  the_chat: 'TheChatDef', linh_can: 'LinhCanDef', chieu: 'EnemyChieuDef', npc: 'NpcDef', bang_ten: 'BangTenDef', mo_khoa: 'MoKhoaDef', thanh_tuu: 'ThanhTuuDef',
-  dac_trung: 'DacTrungDef', toc: 'TocYeuDef', ho_quai: 'EnemyFamilyDef', dp: 'DonPhuongDef', tn: 'ThuatNguDef', lore: 'LoreDef', bien: 'BienTheGioiDef',
+  ev: 'EncounterDef', item: 'ItemDef', enemy: 'EnemyDef', origin: 'OriginDef', chain: 'ChainDef', noi: 'PlaceDef', world: 'WorldAffairDef', quoc: 'NationDef',
+  the_chat: 'TheChatDef', linh_can: 'SpiritRootDef', chieu: 'EnemySkillDef', npc: 'NpcDef', bang_ten: 'NameTableDef', mo_khoa: 'UnlockDef', thanh_tuu: 'AchievementDef',
+  dac_trung: 'FeatureDef', toc: 'BeastTribeDef', ho_quai: 'EnemyFamilyDef', dp: 'RecipeDef', tn: 'GlossaryDef', lore: 'LoreDef', bien: 'WorldVariableDef',
   loot: 'LootTableDef', cong_pham: 'LootTableDef', kho_phu: 'LootTableDef', tower: 'TowerDef', slot: 'SeaPointDef', haven: 'HavenDef', glut: 'MarketGlutDef',
   nghi_thuc: 'RitualDef', school: 'SchoolDef', school_line: 'SchoolLineDef', y_canh_nhanh: 'IntentBranchDef', role: 'PersonRoleDef', talk: 'TalkLineDef',
   debate: 'DebateLineDef', taste: 'GiftTasteDef', favor: 'FavorLineDef', favor_fetch: 'FavorFetchDef', favor_pay: 'FavorPayDef', title: 'TitleDef',

@@ -107,6 +107,7 @@ export const ELEMENTS: Array<{ value: ElementKind; label: Text; color: string }>
   { value: 'ice', label: { vi: 'Băng (ice)', en: 'ice' }, color: '#0e8ea8' },
   { value: 'wind', label: { vi: 'Phong (wind)', en: 'wind' }, color: '#2a8c76' },
   { value: 'dark', label: { vi: 'Ám (dark)', en: 'dark' }, color: '#4c2a6a' },
+  { value: 'light', label: { vi: 'Quang (light)', en: 'light' }, color: '#d9a520' },
 ];
 
 export const WEAPON_KINDS: Array<{ value: WeaponKind; label: Text }> = [

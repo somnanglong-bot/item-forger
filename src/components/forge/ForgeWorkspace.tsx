@@ -55,6 +55,7 @@ import {
   type Span,
   WEAPON_POWER_MAX,
   controlChanceSpan,
+  schoolPassivesFor,
   cooldownLimit,
 } from '@/core/rules/skillRules';
 import { buildSetFiles, listSetCandidates, missingTags, parseMoreKeys, resolveSetMembers } from '@/core/generators/modGenerator';
@@ -892,7 +893,7 @@ function ItemForge() {
             <div className="pt-2">
               <h3 className="mb-2 text-xs font-bold text-ink-muted">{t('Nội tại môn phái (school_passive)', 'School passives (school_passive)')}</h3>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {Object.entries(SCHOOL_PASSIVES).map(([key, { label, tag }]) => (
+                {schoolPassivesFor(item.type).map((key) => (
                   <label key={key} className="flex items-start gap-2 text-xs text-ink">
                     <input
                       type="checkbox"
@@ -903,7 +904,7 @@ function ItemForge() {
                       }
                     />
                     <span>
-                      {pick(label)} <span className="text-ink-muted">· tag {tag}</span>
+                      {pick(SCHOOL_PASSIVES[key].label)} <span className="text-ink-muted">· tag {SCHOOL_PASSIVES[key].tag}</span>
                     </span>
                   </label>
                 ))}
@@ -1075,8 +1076,8 @@ function ItemForge() {
                 <Field
                   label={t('Tỷ lệ khống chế', 'controlChance (0–1)')}
                   tip={t(
-                    'controlChance: tỷ lệ làm mục tiêu mất lượt. Đánh nhiều địch thì tỷ lệ thấp hơn. Tỷ lệ thấp hơn cho phép skill_power cao hơn. Để trống thì game lấy theo cảnh giới.',
-                    'Chance to make the target lose its turn. Hitting several enemies lowers it. A lower chance allows more skill_power. Left blank, the game uses a chance by realm.',
+                    'controlChance: tỷ lệ làm mục tiêu mất lượt. Tỷ lệ thấp hơn cho phép skill_power cao hơn. Để trống thì game lấy theo cảnh giới.',
+                    'Chance to make the target lose its turn. A lower chance allows more skill_power. Left blank, the game uses a chance by realm.',
                   )}
                   hint={rangeText(controlChanceSpan(item.skill.scope))}
                   bad={outsideText(item.skill.controlChance, controlChanceSpan(item.skill.scope))}

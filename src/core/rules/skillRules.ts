@@ -4,8 +4,8 @@ import { type Text, t } from '../i18n';
 /*
  * What a battle skill, its effects and the traits of an item may be. Two sources:
  *  - hard rules: the game refuses the content otherwise (docs/modding/content.md of the mod template);
- *  - usual ranges: the lowest and highest numbers of the 732 skills and 267 trait items of game version 0.3.6f in the
- *    player wiki. The game does not check these, but a number outside them makes an item unlike any other.
+ *  - usual ranges: the lowest and highest numbers of the skills and traits in the 1,200 techniques and artifacts of game
+ *    version 0.3.7e. The game does not check these, but a number outside them makes an item unlike any other.
  *
  * Every rule is written once, as a correction. Checking a mod runs the corrections and lists what they would change.
  */
@@ -63,18 +63,17 @@ export const EFFECT_RULES: EffectRule[] = [
   { kind: 'sunder', label: { vi: 'sunder (Phá Giáp)', en: 'sunder (armor break)' }, harm: true, turns: [2, 3], ratio: [0.1, 0.15], chance: [0.4, 0.75], usual: [2, 0.1, 0.5], stacks: true },
   { kind: 'decay', label: { vi: 'decay (Tuyệt Hồi, giảm hồi phục)', en: 'decay (reduces healing)' }, harm: true, turns: [2, 3], ratio: [0.2, 0.3], chance: [0.4, 0.75], usual: [2, 0.25, 0.6], stacks: true },
   { kind: 'shieldBreak', label: { vi: 'shieldBreak (Phá Thuẫn)', en: 'shieldBreak (tears shields)' }, harm: true, turns: [2, 2], ratio: [0.3, 0.5], chance: [0.5, 0.75], usual: [2, 0.4, 0.6] },
-  // From the five Light items of game version 0.3.7e.
   { kind: 'illuminated', label: { vi: 'illuminated (Chiếu Rọi, địch không nhận thêm hiệu ứng tốt)', en: 'illuminated (the enemy gains no new buffs)' }, harm: true, turns: [2, 2], ratio: null, chance: [0.6, 0.65], usual: [2, 0, 0.6] },
   { kind: 'slow', label: { vi: 'slow (Chậm Chiêu)', en: 'slow (delays skills)' }, harm: true, turns: [1, 1], ratio: null, chance: [0.4, 0.75], usual: [1, 0, 0.5] },
   { kind: 'steal', label: { vi: 'steal (Đoạt Linh, cướp hiệu ứng tốt)', en: 'steal (takes a buff)' }, harm: true, turns: [1, 1], ratio: null, chance: [0.4, 0.7], usual: [1, 0, 0.6], count: true },
   { kind: 'mark', label: { vi: 'mark (đặt Ấn ký)', en: 'mark (places a mark)' }, harm: true, turns: [2, 3], ratio: [0.2, 0.5], chance: [0.35, 0.75], usual: [2, 0.3, 0.7] },
-  { kind: 'detonate', label: { vi: 'detonate (Dẫn Bạo)', en: 'detonate' }, harm: true, turns: [1, 1], ratio: [0.6, 1], chance: ALWAYS, usual: [1, 0.8, 1] },
+  { kind: 'detonate', label: { vi: 'detonate (Dẫn Bạo)', en: 'detonate' }, harm: true, turns: [1, 1], ratio: [0.6, 1], chance: [0.85, 1], usual: [1, 0.8, 1] },
   { kind: 'afterimage', label: { vi: 'afterimage (Tàn Ảnh)', en: 'afterimage (Lingering Echo)' }, harm: false, turns: [1, 1], ratio: [0.3, 0.5], chance: ALWAYS, usual: [1, 0.3, 1] },
   { kind: 'regen', label: { vi: 'regen (Hồi Xuân, hồi mỗi lượt)', en: 'regen (heals each turn)' }, harm: false, turns: [2, 3], ratio: [0.2, 0.3], chance: ALWAYS, usual: [2, 0.2, 1], allies: true },
   { kind: 'endure', label: { vi: 'endure (Bất Khuất, tăng hộ thể)', en: 'endure (raises body guard, survives a deadly hit)' }, harm: false, turns: [2, 2], ratio: [0.05, 0.3], chance: ALWAYS, usual: [2, 0.25, 1], allies: true },
-  { kind: 'empower', label: { vi: 'empower (Cường Hóa quyền cước)', en: 'empower (stronger fists)' }, harm: false, turns: [2, 2], ratio: [0.2, 0.3], chance: ALWAYS, usual: [2, 0.3, 1], allies: true },
+  { kind: 'empower', label: { vi: 'empower (Cường Hóa quyền cước)', en: 'empower (stronger fists)' }, harm: false, turns: [2, 2], ratio: [0.15, 0.3], chance: ALWAYS, usual: [2, 0.3, 1], allies: true },
   { kind: 'charge', label: { vi: 'charge (Tụ Thế, chiêu sau mạnh hơn)', en: 'charge (the next skill hits harder)' }, harm: false, turns: [2, 2], ratio: [0.3, 0.5], chance: ALWAYS, usual: [2, 0.35, 1] },
-  { kind: 'reflect', label: { vi: 'reflect (Phản Đòn)', en: 'reflect (returns damage)' }, harm: false, turns: [2, 3], ratio: [0.15, 0.3], chance: ALWAYS, usual: [2, 0.25, 1] },
+  { kind: 'reflect', label: { vi: 'reflect (Phản Đòn)', en: 'reflect (returns damage)' }, harm: false, turns: [2, 3], ratio: [0.12, 0.3], chance: ALWAYS, usual: [2, 0.25, 1] },
   { kind: 'cleanse', label: { vi: 'cleanse (Tịnh Hóa, gỡ hiệu ứng xấu)', en: 'cleanse (removes harmful effects)' }, harm: false, turns: [1, 1], ratio: null, chance: ALWAYS, usual: [1, 0, 1], count: true, allies: true },
   { kind: 'haste', label: { vi: 'haste (Ngự Phong)', en: 'haste (speeds up skills)' }, harm: false, turns: [1, 2], ratio: null, chance: ALWAYS, usual: [1, 0, 1], allies: true },
   { kind: 'righteous', label: { vi: 'righteous (Chính Khí)', en: 'righteous (Righteous Qi)' }, harm: false, turns: [3, 3], ratio: null, chance: ALWAYS, usual: [3, 0, 1], allies: true },
@@ -125,9 +124,22 @@ const MARK_NAMES: Array<[string, string, string]> = [
   ['water_talisman', 'thuy_phu', 'Thủy phù'],
   ['jade_talisman', 'ngoc_phu', 'Ngọc phù'],
   ['star_talisman', 'tinh_phu', 'Tinh phù'],
+  ['carved_seal', 'carved_seal', 'Khắc ấn'],
 ];
 export const MARKS = MARK_NAMES.map(([value, , vi]) => ({ value, label: { vi: `${vi} (${value})`, en: value } }));
 const KNOWN_MARKS = new Set(MARK_NAMES.flatMap(([en, original]) => [en, original]));
+
+/** Values of `targetMark` that name no single mark. `phu` is the original name of `talisman`. */
+const MARK_GROUPS = ['any', 'talisman', 'phu'];
+
+/** Marks the game has no name for: the effect brings it along as `markName`. */
+const NAMED_BY_EFFECT: Record<string, string> = { carved_seal: 'Khắc ấn' };
+
+/** A mark effect placing another mark. */
+export function withMark(effect: SkillEffect, mark: string): SkillEffect {
+  const { markName: _, ...rest } = effect;
+  return { ...rest, mark, ...(NAMED_BY_EFFECT[mark] ? { markName: NAMED_BY_EFFECT[mark] } : {}) };
+}
 
 /** An effect with the numbers usual in the game's items. */
 export function newEffect(kind: string): SkillEffect {
@@ -218,7 +230,7 @@ export const SKILL_SPANS = {
   perMax: [1, 4],
 } satisfies Record<string, Span>;
 
-export const controlChanceSpan = (scope: unknown): Span => (scope === 'all' || scope === 'spread' ? [0.25, 0.45] : [0.5, 0.8]);
+export const controlChanceSpan = (scope: unknown): Span => (scope === 'all' || scope === 'spread' ? [0.5, 0.85] : [0.5, 0.8]);
 
 /** Longest cooldown of the game's skills at a grade. */
 export const cooldownLimit = (grade: number) => (grade <= 3 ? 1 : grade <= 5 ? 3 : 4);
@@ -236,6 +248,8 @@ export interface ConditionRule {
   span?: Span;
   /** Only read by traits. */
   traitOnly?: boolean;
+  /** Only works with this event. */
+  on?: string;
 }
 
 export const CONDITIONS: ConditionRule[] = [
@@ -243,8 +257,10 @@ export const CONDITIONS: ConditionRule[] = [
   { key: 'targetMark', label: { vi: 'mục tiêu đang bị đặt ấn', en: 'the target has a mark' }, input: 'mark' },
   { key: 'targetHpBelow', label: { vi: 'mục tiêu còn dưới % khí huyết', en: 'the target is below a share of its vitality' }, input: 'hp' },
   { key: 'targetControlled', label: { vi: 'mục tiêu đang bị khống chế', en: 'the target is held' }, input: 'flag' },
+  { key: 'targetHeld', label: { vi: 'mục tiêu đang hoặc vừa bị khống chế, hoặc bị làm chậm', en: 'the target is or was just held, chilled or slowed' }, input: 'flag' },
   { key: 'targetFrozen', label: { vi: 'mục tiêu đang đóng băng', en: 'the target is frozen' }, input: 'flag' },
   { key: 'targetNoShield', label: { vi: 'mục tiêu không còn hộ thuẫn', en: 'the target has no shield' }, input: 'flag' },
+  { key: 'targetShield', label: { vi: 'mục tiêu còn hộ thuẫn', en: 'the target has a shield' }, input: 'flag' },
   { key: 'targetRace', label: { vi: 'mục tiêu thuộc chủng tộc', en: 'the target is of a race' }, input: 'race' },
   { key: 'targetEvil', label: { vi: 'mục tiêu là kẻ tà', en: 'the target is evil' }, input: 'flag' },
   { key: 'selfStatus', label: { vi: 'bản thân đang có hiệu ứng', en: 'you have a status' }, input: 'status' },
@@ -254,23 +270,27 @@ export const CONDITIONS: ConditionRule[] = [
   { key: 'ownEdict', label: { vi: 'phe mình đang có giới ngôn', en: 'your side has an edict' }, input: 'flag' },
   { key: 'ownFormation', label: { vi: 'phe mình đang bày trận', en: 'your side has a formation' }, input: 'any' },
   { key: 'ownFormations', label: { vi: 'phe mình đang bày từ N trận', en: 'your side has at least N formations' }, input: 'count', span: [1, 3] },
-  { key: 'targetDebuffs', label: { vi: 'mục tiêu chịu từ N loại hiệu ứng xấu', en: 'the target has at least N kinds of harmful effects' }, input: 'count', span: [2, 3], traitOnly: true },
+  { key: 'targetDebuffs', label: { vi: 'mục tiêu chịu từ N loại hiệu ứng xấu', en: 'the target has at least N kinds of harmful effects' }, input: 'count', span: [2, 5] },
   { key: 'targetSlowed', label: { vi: 'mục tiêu đang bị Chậm Chiêu', en: 'the target is slowed' }, input: 'flag', traitOnly: true },
   { key: 'fastest', label: { vi: 'thân pháp cao hơn mọi kẻ địch', en: 'you are faster than every enemy' }, input: 'flag', traitOnly: true },
-  { key: 'selfGuardUp', label: { vi: 'bản thân đang có Bất Khuất tăng hộ thể', en: 'your body guard is raised by endure' }, input: 'flag', traitOnly: true },
+  { key: 'selfGuardUp', label: { vi: 'bản thân đang có Bất Khuất tăng hộ thể', en: 'your body guard is raised by endure' }, input: 'flag' },
   { key: 'foeFrozen', label: { vi: 'có kẻ địch đang đóng băng', en: 'an enemy is frozen' }, input: 'flag', traitOnly: true },
+  { key: 'nthTalisman', label: { vi: 'đây là tờ phù thứ N dùng trong lượt', en: 'this is the Nth talisman of the turn' }, input: 'count', span: [2, 5], traitOnly: true, on: 'talisman' },
 ];
 const CONDITION_OF = new Map(CONDITIONS.map((c) => [c.key, c]));
 export const conditionRule = (key: string) => CONDITION_OF.get(key);
 
-/** The game has no English names for these. */
-export const RACES: Array<{ value: string; label: Text }> = [
+/** The game has no English name for humans. */
+export const RACES: Array<{ value: string; original?: string; label: Text }> = [
   { value: 'nhan', label: { vi: 'Nhân (nhan)', en: 'human (nhan)' } },
-  { value: 'yeu', label: { vi: 'Yêu (yeu)', en: 'demon beast (yeu)' } },
-  { value: 'ma', label: { vi: 'Ma (ma)', en: 'devil (ma)' } },
-  { value: 'quy', label: { vi: 'Quỷ (quy)', en: 'ghost (quy)' } },
-  { value: 'thi', label: { vi: 'Thi (thi)', en: 'corpse (thi)' } },
+  { value: 'demon_beast', original: 'yeu', label: { vi: 'Yêu (demon_beast)', en: 'demon beast' } },
+  { value: 'devil', original: 'ma', label: { vi: 'Ma (devil)', en: 'devil' } },
+  { value: 'ghost', original: 'quy', label: { vi: 'Quỷ (ghost)', en: 'ghost' } },
+  { value: 'corpse', original: 'thi', label: { vi: 'Thi (corpse)', en: 'corpse' } },
 ];
+const raceOf = (name: unknown) => RACES.find((race) => race.value === name || race.original === name);
+/** The name this app writes for a race, whichever of its names was used. */
+export const raceValue = (name: unknown) => raceOf(name)?.value ?? String(name);
 
 export const CONDITION_STATUSES = EFFECT_RULES.map((rule) => rule.kind).filter((k) => !['steal', 'cleanse', 'detonate', 'mark', 'haste'].includes(k));
 const KNOWN_STATUSES = new Set(EFFECT_RULES.map((rule) => rule.kind));
@@ -278,7 +298,7 @@ const KNOWN_STATUSES = new Set(EFFECT_RULES.map((rule) => rule.kind));
 export function newCondition(key: string): Loose {
   const rule = conditionRule(key);
   if (!rule) return {};
-  const value = { status: 'bleed', mark: 'any', hp: 0.4, race: ['ma', 'quy', 'thi'], flag: true, count: rule.span?.[0] ?? 1, any: 'any' }[rule.input];
+  const value = { status: 'bleed', mark: 'any', hp: 0.4, race: ['devil', 'ghost', 'corpse'], flag: true, count: rule.span?.[0] ?? 1, any: 'any' }[rule.input];
   return { [key]: value };
 }
 
@@ -446,7 +466,7 @@ export function fitEffect(raw: Loose, skillType: string | null, say: Say, where:
     if (kind !== 'endure') dropKey(effect, 'heal', say, 'EFFECT_OPTION', false, `${label}: chỉ endure có heal.`, `${label}: only endure has heal.`);
     else clampKey(effect, 'heal', [0.05, ENDURE_HEAL_MAX], say, 'EFFECT_OPTION', label, { hard: true });
   }
-  if (kind === 'mark' && !KNOWN_MARKS.has(String(effect.mark)) && say('EFFECT_MARK', true, `${label}: "${String(effect.mark ?? '')}" không phải ấn của game.`, `${label}: "${String(effect.mark ?? '')}" is not a mark of the game.`)) {
+  if (kind === 'mark' && !KNOWN_MARKS.has(String(effect.mark)) && !(effect.mark && effect.markName) && say('EFFECT_MARK', true, `${label}: "${String(effect.mark ?? '')}" không phải ấn của game.`, `${label}: "${String(effect.mark ?? '')}" is not a mark of the game.`)) {
     effect.mark = 'thunder';
   }
   if (kind !== 'mark') dropKey(effect, 'mark', say, 'EFFECT_OPTION', false, `${label}: chỉ mark có khóa mark.`, `${label}: only the effect mark has the key mark.`);
@@ -471,7 +491,7 @@ function fitEffects(raw: unknown, skillType: string, say: Say, where: string): u
 function fitCondition(raw: unknown, inTrait: boolean, say: Say, where: string): Loose | null {
   const keys = isLoose(raw) ? Object.keys(raw).filter((k) => k !== 'minStacks') : [];
   const rule = keys.length === 1 ? conditionRule(keys[0]) : undefined;
-  if (!isLoose(raw) || !rule || (rule.traitOnly && !inTrait && rule.key !== 'targetDebuffs')) {
+  if (!isLoose(raw) || !rule || (rule.traitOnly && !inTrait)) {
     return say('CONDITION', true, `${where}: điều kiện "${keys.join(', ')}" không dùng được, cần đúng một điều kiện game có.`, `${where}: the condition "${keys.join(', ')}" cannot be used; it takes exactly one the game knows.`) ? null : (raw as Loose);
   }
   const when = { ...raw };
@@ -483,11 +503,14 @@ function fitCondition(raw: unknown, inTrait: boolean, say: Say, where: string): 
   if (rule.input === 'count') clampKey(when, key, rule.span!, say, 'CONDITION', where, { hard: true, whole: true });
   if (rule.input === 'flag' && when[key] !== true) bad('chỉ nhận true.', 'only takes true.', true);
   if (rule.input === 'status' && !KNOWN_STATUSES.has(String(when[key]))) bad('cần tên một hiệu ứng.', 'needs the name of an effect.', 'bleed');
-  if (rule.input === 'mark' && !['any', 'phu'].includes(String(when[key])) && !KNOWN_MARKS.has(String(when[key]))) bad('cần tên một ấn.', 'needs the name of a mark.', 'any');
+  if (rule.input === 'mark' && !MARK_GROUPS.includes(String(when[key])) && !KNOWN_MARKS.has(String(when[key]))) bad('cần tên một ấn.', 'needs the name of a mark.', 'any');
   if (rule.input === 'race') {
     const list = (Array.isArray(when[key]) ? when[key] : [when[key]]).map(String);
-    const kept = list.filter((r) => RACES.some((x) => x.value === r));
-    if (!Array.isArray(when[key]) || kept.length !== list.length || kept.length === 0) bad('cần danh sách nhan, yeu, ma, quy, thi.', 'needs a list of nhan, yeu, ma, quy, thi.', kept.length > 0 ? kept : ['ma', 'quy', 'thi']);
+    const kept = list.filter(raceOf);
+    if (!Array.isArray(when[key]) || kept.length !== list.length || kept.length === 0) {
+      const names = RACES.map((x) => x.value).join(', ');
+      bad(`cần danh sách ${names}.`, `needs a list of ${names}.`, kept.length > 0 ? kept : ['devil', 'ghost', 'corpse']);
+    }
   }
   if (when.minStacks !== undefined) {
     if (key !== 'targetStatus') dropKey(when, 'minStacks', say, 'CONDITION', true, `${where}: minStacks chỉ đi với targetStatus.`, `${where}: minStacks only goes with targetStatus.`);
@@ -677,18 +700,38 @@ export function tagsForSkill(skill: Loose): string[] {
   return [...tags];
 }
 
+/** Whether an item has a tag, or one that stands for it. */
+export const hasTag = (tags: string[], tag: string) => tags.includes(tag) || (tag === 'familiar' && tags.includes('beast_taming'));
+
 // ---------------------------------------------------------------------------
 // School passives and weapon power
 // ---------------------------------------------------------------------------
 
-export const SCHOOL_PASSIVES: Record<string, { tag: string; label: Text }> = {
+interface SchoolPassive {
+  tag: string;
+  /** The only type of item that carries it. */
+  type?: 'technique' | 'artifact';
+  label: Text;
+}
+
+export const SCHOOL_PASSIVES: Record<string, SchoolPassive> = {
   talisman_power: { tag: 'talisman', label: { vi: 'talisman_power (phù mạnh hơn)', en: 'talisman_power (stronger talismans)' } },
   talisman_thrift: { tag: 'talisman', label: { vi: 'talisman_thrift (kích phù rẻ hơn)', en: 'talisman_thrift (cheaper talismans)' } },
   array_mastery: { tag: 'formation', label: { vi: 'array_mastery (trận nhãn bền hơn)', en: 'array_mastery (sturdier formation eyes)' } },
   blood_sac: { tag: 'demonic', label: { vi: 'blood_sac (trữ thêm huyết nguyên)', en: 'blood_sac (stores more blood essence)' } },
+  talisman_array: { tag: 'talisman', type: 'technique', label: { vi: 'talisman_array (trận đang đứng làm phù mạnh hơn, đủ số phù thì kích trận)', en: 'talisman_array (standing formations strengthen talismans, enough talismans trigger them)' } },
+  talisman_case: { tag: 'talisman', type: 'artifact', label: { vi: 'talisman_case (mỗi trận, mấy tờ phù đầu không mất)', en: 'talisman_case (the first talismans of a battle are not used up)' } },
+  blade_vengeance: { tag: 'blade', type: 'technique', label: { vi: 'blade_vengeance (Phục Cừu: chiêu đao đầu lượt đòi lại khí huyết đã mất)', en: 'blade_vengeance (the first saber attack of a turn collects the vitality you lost)' } },
+  hidden_needles: { tag: 'hidden_weapon', type: 'technique', label: { vi: 'hidden_needles (Lê Hoa Vũ: giấu đòn ám khí, bắn trước khi địch đánh)', en: 'hidden_needles (held hidden weapon attacks fly out before an enemy strikes)' } },
+  mountain_shaker: { tag: 'heavy_weapon', type: 'technique', label: { vi: 'mountain_shaker (Hám Sơn: trọng binh dồn lực tới khi địch quỵ)', en: 'mountain_shaker (heavy weapons build force until the enemy kneels)' } },
+  curse: { tag: 'curse', type: 'technique', label: { vi: 'curse (Yểm Thắng: yểm một địch, hết hạn thì nó mất thêm khí huyết)', en: 'curse (hexes one enemy, which loses more vitality when the curse ends)' } },
 };
 /** Lowest grade of an item with a school passive. */
 export const SCHOOL_PASSIVE_GRADE = 2;
+
+/** School passives an item of a type can carry. */
+export const schoolPassivesFor = (itemType: unknown): string[] =>
+  Object.keys(SCHOOL_PASSIVES).filter((key) => (SCHOOL_PASSIVES[key].type ?? itemType) === itemType);
 
 export const schoolPassivesOf = (raw: unknown): string[] =>
   (Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw]).map(String);
@@ -725,6 +768,7 @@ export const TRAIT_EVENTS: Array<{ value: string; label: Text }> = [
   { value: 'talisman', label: { vi: 'khi dùng phù', en: 'when you use a talisman' } },
   { value: 'talismanMark', label: { vi: 'sau khi kích nổ ấn phù', en: 'after a talisman mark bursts' } },
   { value: 'eyeStruck', label: { vi: 'khi trận nhãn phe mình bị đánh', en: 'when your formation eye is hit' } },
+  { value: 'steal', label: { vi: 'sau khi cướp được hiệu ứng tốt', en: 'after you take a buff' } },
   { value: 'pill', label: { vi: 'khi dùng đan trong trận', en: 'when you take a pill' } },
   { value: 'edictBroken', label: { vi: 'khi địch làm trái giới ngôn', en: 'when a foe breaks your edict' } },
 ];
@@ -782,7 +826,7 @@ export const basesFor = (action: unknown, event: unknown): string[] =>
 export const KILL_CAUSES = ['hit', 'detonate', 'dot', 'poison', 'burn', 'bleed'];
 export const MOMENTUM_KINDS = ['sword', 'earth', 'tide'];
 const SKILL_EVENTS = ['cast', 'hit'];
-const TARGET_EVENTS = ['cast', 'hit', 'struck', 'dodge', 'markTriggered', 'consume', 'breakShield', 'detonate', 'swordRelease', 'talisman', 'talismanMark', 'eyeStruck', 'edictBroken'];
+const TARGET_EVENTS = ['cast', 'hit', 'struck', 'dodge', 'markTriggered', 'consume', 'breakShield', 'detonate', 'swordRelease', 'talisman', 'talismanMark', 'eyeStruck', 'edictBroken', 'steal'];
 
 export const newTrait = (): Loose => ({ on: 'hit', own: true, chance: 0.5, do: 'effect', ...structuredClone(traitAction('effect')!.usual) });
 
@@ -790,7 +834,12 @@ export const newTrait = (): Loose => ({ on: 'hit', own: true, chance: 0.5, do: '
 export function traitRatioSpan(line: Loose): Span | undefined {
   const action = traitAction(line.do);
   if (!action) return undefined;
-  if (action.bases) return action.bases[String(line.base ?? 'maxHp')];
+  if (action.bases) {
+    const base = String(line.base ?? 'maxHp');
+    // Formation eyes are healed for more.
+    if (action.value === 'heal' && base === 'maxHp' && line.to === 'eyes') return [0.02, 0.1];
+    return action.bases[base];
+  }
   // Bonuses for the opening move and for a kill are larger in the game.
   if (action.value === 'nextUy' && ['battleStart', 'kill'].includes(String(line.on))) return [0.15, 0.8];
   if (action.value === 'momentum' && line.momentum === 'sword') return undefined;
@@ -814,6 +863,10 @@ function fitTrait(raw: Loose, say: Say, where: string): Loose | null {
     const when = fitCondition(line.when, true, say, where);
     if (when) line.when = when;
     else delete line.when;
+    for (const key of Object.keys(when ?? {})) {
+      const event = conditionRule(key)?.on;
+      if (event && event !== on) drop('when', `${key} chỉ đi với ${event}.`, `${key} only goes with ${event}.`);
+    }
   }
   for (const key of ['own', 'minCooldown', 'weapon', 'element', 'skill_type']) {
     // On other events these say which skill gets the bonus.
@@ -827,8 +880,7 @@ function fitTrait(raw: Loose, say: Say, where: string): Loose | null {
   if (on !== 'kill') drop('by', 'by chỉ đi với kill.', 'by only goes with kill.');
   if (on !== 'turnStart') drop('every', 'every chỉ đi với turnStart.', 'every only goes with turnStart.');
   else clampKey(line, 'every', [1, 5], say, 'TRAIT', where, { whole: true });
-  if (on !== 'talisman') drop('nthTalisman', 'nthTalisman chỉ đi với talisman.', 'nthTalisman only goes with talisman.');
-  else clampKey(line, 'nthTalisman', [2, 5], say, 'TRAIT', where, { hard: true, whole: true });
+  drop('nthTalisman', 'nthTalisman phải nằm trong when.', 'nthTalisman belongs inside when.');
 
   if (action.value === 'keepSword' && on !== 'controlled') {
     if (say('TRAIT', true, `${where}: keepSword chỉ đi với on: controlled.`, `${where}: keepSword only goes with on: controlled.`)) return null;
@@ -849,8 +901,12 @@ function fitTrait(raw: Loose, say: Say, where: string): Loose | null {
     let targets = action.to;
     if (effect) targets = harm ? ['target', 'otherFoe', 'foes'] : ['self', 'allies'];
     const fallback = harm && !TARGET_EVENTS.includes(on) ? 'otherFoe' : targets[0];
-    const wrong = line.to !== undefined ? !targets.includes(String(line.to)) : effect !== null || action.value === 'damage';
-    if (wrong && say('TRAIT', true, `${where}: to: ${String(line.to ?? '')} không đi với hành động này.`, `${where}: to: ${String(line.to ?? '')} does not fit this action.`)) line.to = fallback;
+    // Left out, the game takes the target of the event for harm and yourself for the rest.
+    if (line.to === undefined) {
+      if (harm && !TARGET_EVENTS.includes(on) && say('TRAIT', true, `${where}: thiếu to, vì lúc này không có mục tiêu.`, `${where}: to is missing, and this event has no target.`)) line.to = fallback;
+    } else if (!targets.includes(String(line.to)) && say('TRAIT', true, `${where}: to: ${String(line.to)} không đi với hành động này.`, `${where}: to: ${String(line.to)} does not fit this action.`)) {
+      line.to = fallback;
+    }
   } else {
     drop('to', 'hành động này không có to.', 'this action has no to.');
   }
@@ -868,7 +924,7 @@ function fitTrait(raw: Loose, say: Say, where: string): Loose | null {
     clampBoth(line, 'ratio', [ABOVE_0, action.value === 'releaseUy' ? 0.5 : 2], span, say, 'TRAIT', where);
   }
   if (action.max && !(action.value === 'momentum' && line.momentum === 'sword')) {
-    if (line.max === undefined && say('TRAIT', false, `${where}: thiếu max.`, `${where}: max is missing.`)) line.max = action.max[0];
+    if (line.max === undefined && action.value !== 'releaseUy' && say('TRAIT', false, `${where}: thiếu max.`, `${where}: max is missing.`)) line.max = action.max[0];
     clampKey(line, 'max', action.max, say, 'TRAIT', where, { whole: true });
   }
   if (action.n) clampKey(line, 'n', action.n, say, 'TRAIT', where, { whole: true });

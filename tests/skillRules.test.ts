@@ -18,6 +18,7 @@ import {
   newCondition,
   newEffect,
   newSpecial,
+  schoolPassivesFor,
   specialFits,
 } from '../src/core/rules/skillRules';
 import { validateModFiles } from '../src/core/validator/modValidator';
@@ -70,9 +71,9 @@ describe('what the form offers', () => {
   });
 
   it('accepts every condition', () => {
-    for (const { key, traitOnly } of CONDITIONS) {
+    for (const { key, traitOnly, on = 'hit' } of CONDITIONS) {
       const when = newCondition(key);
-      const line = { on: 'hit', when, do: 'nextUy', ratio: 0.25 };
+      const line = { on, when, do: 'nextUy', ratio: 0.25 };
       const draft = withSkill({ special: traitOnly ? {} : { bonusIf: { when, add: 0.3 } } }, { traits: [line] });
       const { files, corrections } = generateModBundle(META, [draft]);
       expect(corrections, key).toEqual([]);
@@ -94,12 +95,13 @@ describe('what the form offers', () => {
   });
 
   it('exports weapon power and school passives', () => {
-    const base = treasure({ slug: 'x', grade: 5, realm: 3, schoolPassives: Object.keys(SCHOOL_PASSIVES) });
+    const all = schoolPassivesFor('artifact');
+    const base = treasure({ slug: 'x', grade: 5, realm: 3, schoolPassives: all });
     const { files, corrections } = generateModBundle(META, [{ ...base, weaponPower: { ...base.weaponPower, sword: '0.08' } }]);
     expect(problems(files)).toEqual([]);
     expect(corrections).toEqual([]);
     expect(entryOf(files).passives.weapon_power).toEqual({ sword: 0.08 });
-    expect(entryOf(files).school_passive).toEqual(Object.keys(SCHOOL_PASSIVES));
+    expect(entryOf(files).school_passive).toEqual(all);
     expect(entryOf(files).tag).toEqual(expect.arrayContaining(['talisman', 'formation', 'demonic']));
   });
 

@@ -11,7 +11,7 @@ The interface is available in English and Vietnamese (switch at the top right).
    - Four item types: pháp khí and đấu pháp have a battle skill; bảo vật and tâm pháp have none and give spiritual power and passives. A tâm pháp can also unlock a familiar kind, such as ghosts for luyện hồn.
    - Skills carry up to two of the game's 21 effects, with their options (stacks, whole side, which status to burst or steal, which mark to place), and special rules: pierce, devour, mark bursts, consuming stacks, conditional bonuses (`bonusIf`), acting first, lasting shields, demon form, blood essence, edicts and familiar commands. The export adds the tag a rule needs.
    - Items take up to three traits (`traits`: when something happens, do something), power for one weapon kind (`weapon_power`) and school passives (`school_passive`).
-   - Several items per mod, a 5×5 meridian grid, icons shrunk to 128×128 `.webp`, and drafts saved in the browser.
+   - Several items per mod, a 5×5 meridian grid, icons from images of up to 10 MB shrunk to 128×128 `.webp`, and drafts saved in the browser.
    - Every field shows the limit the game applies. Passives and character stats share one budget per grade, except `spell_power`, which has its own limit; `skill_power` depends on cooldown, targets and effects; `fee` depends on grade and power.
    - **Auto-balance** sets realm, price, fee, skill power and passives by grade. Turn it off to use your own numbers.
    - **Nothing leaves the forge outside the rules.** With or without auto-balance, and also for items of an opened mod, the export corrects what the game would refuse and moves numbers to the nearest accepted value. The page lists each correction next to the download button.

@@ -286,7 +286,7 @@ function EntryEditor({ draft, entry, modId, taken }: { draft: ContentDraft; entr
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {draft.icon && <img src={draft.icon.dataUrl} alt="" className="h-12 w-12 rounded border border-border-warm object-contain" />}
           <label className={`${button} cursor-pointer focus-within:ring-2 focus-within:ring-vermilion/40`}>
-            <ImageIcon className="h-3.5 w-3.5" /> {draft.icon ? t('Đổi ảnh', 'Change picture') : t('Thêm ảnh (.png, .webp)', 'Add a picture (.png, .webp)')}
+            <ImageIcon className="h-3.5 w-3.5" /> {draft.icon ? t('Đổi ảnh', 'Change picture') : t('Thêm ảnh (.png, .webp, tối đa 10 MB)', 'Add a picture (.png, .webp, max 10 MB)')}
             <input
               type="file"
               accept="image/png,image/webp,image/jpeg"

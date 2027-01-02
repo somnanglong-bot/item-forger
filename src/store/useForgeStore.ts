@@ -5,6 +5,7 @@ import type {
   CarriedPackage,
   ContentDraft,
   FixReport,
+  ForgeMode,
   ImportedModItem,
   ItemDraft,
   ModMeta,
@@ -25,6 +26,7 @@ import {
   uniqueSlug,
 } from '../core/rules/gameRules';
 import { renameRefs } from '../core/content/drafts';
+import { listSetCandidates, resolveSetMembers } from '../core/generators/modGenerator';
 import { DETONATE_STATUSES, effectHasRatio, effectRule, schoolPassivesOf } from '../core/rules/skillRules';
 
 const idbStorage: StateStorage = {
@@ -87,6 +89,8 @@ interface ForgeData {
   items: ItemDraft[];
   selectedUid: string;
   setDraft: SetDraft;
+  /** With 'items' the set stays in the drafts but is left out of the mod. */
+  forgeMode: ForgeMode;
   importedItems: ImportedModItem[];
   /** Events, enemies, recipes and every other kind of entry. */
   contents: ContentDraft[];
@@ -122,6 +126,9 @@ interface ForgeStoreState extends ForgeData {
   /** Gives an entry a new id and follows it through every other entry. */
   renameContent: (uid: string, id: string) => void;
 
+  setForgeMode: (mode: ForgeMode) => void;
+  /** Puts one version of a forged item in the set, or takes the item out with null. */
+  setPiece: (uid: string, stage: number | null) => void;
   updateSetDraft: (patch: Partial<SetDraft>) => void;
   /** `aliases` are other references to the same item, such as the plain id stored by older versions. */
   toggleSetItem: (ref: string, aliases?: string[]) => void;
@@ -139,11 +146,45 @@ function freshData(): Omit<ForgeData, 'lang' | 'activeTab'> {
     items: [item],
     selectedUid: item.uid,
     setDraft: DEFAULT_SET,
+    forgeMode: 'items',
     importedItems: [],
     contents: [],
     selectedContent: '',
     carried: null,
   };
+}
+
+export const MAX_SET_ITEMS = 5;
+
+type SetParts = Pick<ForgeData, 'meta' | 'items' | 'setDraft' | 'importedItems'>;
+
+/** The chosen items that still exist, in order. */
+export const setMembers = (s: SetParts) => resolveSetMembers(s.setDraft, listSetCandidates(s.meta, s.items, s.importedItems));
+
+function withPiece(s: SetParts, uid: string, stage: number | null): SetDraft {
+  const refs = setMembers(s).map((m) => m.ref);
+  const at = refs.findIndex((ref) => ref.startsWith(`${uid}#`));
+  const rest = refs.filter((ref) => !ref.startsWith(`${uid}#`));
+  if (stage !== null && rest.length < MAX_SET_ITEMS) rest.splice(at < 0 ? rest.length : at, 0, `${uid}#${stage}`);
+  return { ...s.setDraft, selectedItemIds: rest };
+}
+
+/** An item forged while making a set joins it while there is room. */
+function withNewItem(s: SetParts & Pick<ForgeData, 'forgeMode'>, item: ItemDraft) {
+  const items = [...s.items, item];
+  const joins = s.forgeMode === 'set' && item.grade < 8;
+  return { items, selectedUid: item.uid, ...(joins ? { setDraft: withPiece({ ...s, items }, item.uid, 0) } : {}) };
+}
+
+/** Keeps an item in the set when the version chosen for it no longer exists. */
+function keepStage(set: SetDraft, item: ItemDraft | undefined): SetDraft {
+  if (!item) return set;
+  const last = Math.max(0, Math.min(Math.round(item.upgrades) || 0, 8 - item.grade));
+  const refs = set.selectedItemIds.map((ref) => {
+    const [uid, stage] = ref.split('#');
+    return uid === item.uid && Number(stage) > last ? `${uid}#${last}` : ref;
+  });
+  return refs.some((ref, i) => ref !== set.selectedItemIds[i]) ? { ...set, selectedItemIds: [...new Set(refs)] } : set;
 }
 
 /** Keeps the entries pointing at forged items whose id changed. */
@@ -222,6 +263,8 @@ export function upgradeSavedData(saved: Partial<ForgeData>): Partial<ForgeData> 
     if (oldEffects && !saved.setDraft.comboEffects) set.comboEffects = oldEffects;
     result.setDraft = set;
   }
+  // Older versions always exported a chosen set.
+  result.forgeMode = saved.forgeMode ?? (saved.setDraft?.selectedItemIds?.length ? 'set' : 'items');
   return result;
 }
 
@@ -243,7 +286,7 @@ export const useForgeStore = create<ForgeStoreState>()(
         setState((s) => {
           const next = NEW_ITEMS[kind](s.items.length + 1);
           next.slug = uniqueSlug(next.slug, s.items);
-          return { items: [...s.items, next], selectedUid: next.uid };
+          return withNewItem(s, next);
         }),
 
       duplicateItem: (uid) =>
@@ -256,7 +299,7 @@ export const useForgeStore = create<ForgeStoreState>()(
             name: `${src.name} ${t('(Bản sao)', '(copy)')}`,
           };
           copy.slug = uniqueSlug(`${src.slug}_copy`, s.items, copy);
-          return { items: [...s.items, copy], selectedUid: copy.uid };
+          return withNewItem(s, copy);
         }),
 
       deleteItem: (uid) =>
@@ -275,7 +318,11 @@ export const useForgeStore = create<ForgeStoreState>()(
       updateItem: (uid, updater) =>
         setState((s) => {
           const items = s.items.map((item) => (item.uid === uid ? updater(item) : item));
-          return { items, contents: followSlugs(s.contents, s.items, items) };
+          return {
+            items,
+            contents: followSlugs(s.contents, s.items, items),
+            setDraft: keepStage(s.setDraft, items.find((item) => item.uid === uid)),
+          };
         }),
 
       autoScaleSelectedPassives: () =>
@@ -319,6 +366,17 @@ export const useForgeStore = create<ForgeStoreState>()(
           };
         }),
 
+      setForgeMode: (forgeMode) =>
+        setState((s) => {
+          if (forgeMode === 'items' || setMembers(s).length > 0) return { forgeMode };
+          // Start from the items already forged, unless there are too many to guess which ones belong together.
+          const usable = s.items.filter((x) => x.grade < 8);
+          const selectedItemIds = usable.length <= MAX_SET_ITEMS ? usable.map((x) => `${x.uid}#0`) : [];
+          return { forgeMode, setDraft: { ...s.setDraft, selectedItemIds } };
+        }),
+
+      setPiece: (uid, stage) => setState((s) => ({ setDraft: withPiece(s, uid, stage) })),
+
       updateSetDraft: (patch) => setState((s) => ({ setDraft: { ...s.setDraft, ...patch } })),
 
       toggleSetItem: (ref, aliases = []) =>
@@ -326,7 +384,7 @@ export const useForgeStore = create<ForgeStoreState>()(
           const own = new Set([ref, ...aliases]);
           const rest = s.setDraft.selectedItemIds.filter((x) => !own.has(x));
           const wasSelected = rest.length < s.setDraft.selectedItemIds.length;
-          return { setDraft: { ...s.setDraft, selectedItemIds: wasSelected ? rest : [...rest, ref] } };
+          return { forgeMode: 'set', setDraft: { ...s.setDraft, selectedItemIds: wasSelected ? rest : [...rest, ref] } };
         }),
 
       addImportedItems: (incoming) =>
@@ -356,6 +414,7 @@ export const useForgeStore = create<ForgeStoreState>()(
             selectedContent: report.parsedContents[0]?.uid ?? '',
             carried: report.carried,
             setDraft: { ...s.setDraft, selectedItemIds: [] },
+            forgeMode: 'items',
             activeTab: report.parsedItems.length > 0 ? 'forge' : 'content',
           };
         }),

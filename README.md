@@ -7,6 +7,7 @@ The interface is available in English and Vietnamese (switch at the top right).
 ## Features
 
 1. **Forge items**
+   - Two ways to forge: **Separate items**, or **A set**. A set is made in one place: forge its 2 to 5 items, open "Set name and bonuses", and download one `.zip` with the items and the set. "Separate items" leaves the set out of the mod but keeps its draft.
    - Four item types: pháp khí and đấu pháp have a battle skill; bảo vật and tâm pháp have none and give spiritual power and passives. A tâm pháp can also unlock a familiar kind, such as ghosts for luyện hồn.
    - Skills carry up to two of the game's 21 effects, with their options (stacks, whole side, which status to burst or steal, which mark to place), and special rules: pierce, devour, mark bursts, consuming stacks, conditional bonuses (`bonusIf`), acting first, lasting shields, demon form, blood essence, edicts and familiar commands. The export adds the tag a rule needs.
    - Items take up to three traits (`traits`: when something happens, do something), power for one weapon kind (`weapon_power`) and school passives (`school_passive`).
@@ -17,7 +18,8 @@ The interface is available in English and Vietnamese (switch at the top right).
    - Up to 7 upgrades per item. The generated `main.js` adds a panel in the game that gives each item and upgrades it for spirit stones, with the chosen number of years between upgrades.
    - Exports `mod.yaml`, `content/items/*.yaml`, `i18n/vi/items/*.yaml`, `main.js`, `README.md` and `images.md` (icon prompts).
 
-2. **Build a set**
+2. **Build a set from zips**
+   - For items that already exist in other mod `.zip` files. New sets can be forged directly in the first tab.
    - Combines 2 to 5 items of the mod or of other mod `.zip` files. Items of other mods are copied under a new id with their icon and translations.
    - Grade 8 items cannot join. In a set with a grade 1 item, a character stat bonus becomes `max_hp`.
    - The combo skill can be of any type, with effects and special rules, and the full set can strengthen the skills of its items (`chieu_bo`). A bonus above the set budget is lowered on export.

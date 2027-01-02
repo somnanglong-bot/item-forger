@@ -6,12 +6,13 @@ import {
   Download,
   FileCode,
   Image as ImageIcon,
+  Layers,
   Plus,
   Scale,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useForgeStore } from '@/store/useForgeStore';
+import { MAX_SET_ITEMS, useForgeStore } from '@/store/useForgeStore';
 import { useModBundle } from '@/store/useModBundle';
 import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
@@ -56,18 +57,20 @@ import {
   controlChanceSpan,
   cooldownLimit,
 } from '@/core/rules/skillRules';
-import { missingTags, parseMoreKeys } from '@/core/generators/modGenerator';
+import { buildSetFiles, listSetCandidates, missingTags, parseMoreKeys, resolveSetMembers } from '@/core/generators/modGenerator';
 import { validateModFiles } from '@/core/validator/modValidator';
 import { processUploadedIcon } from '@/core/media/webpOptimizer';
 import type {
   BattleSkillDraft,
   ElementKind,
   FamiliarKind,
+  ForgeMode,
   ItemDraft,
   SkillScope,
   SkillType,
   WeaponKind,
 } from '@/core/types';
+import { SetForm } from '../set-builder/SetForm';
 import { CorrectionList } from '../ui/CorrectionList';
 import { Field } from '../ui/Field';
 import { IssueList } from '../ui/IssueList';
@@ -75,6 +78,7 @@ import { NumberInput } from '../ui/NumberInput';
 import { Tooltip } from '../ui/Tooltip';
 import { MeridianGrid } from './MeridianGrid';
 import { EffectList, SpecialRules, TraitList, fitToType } from './RuleEditors';
+import { SetPieces } from './SetPieces';
 
 const gradeName = (grade: number) => t(getGradeInfo(grade).viName, getGradeInfo(grade).enName);
 
@@ -92,9 +96,51 @@ const ROLE_NAMES: Record<ItemRole, Text> = {
   mind_art: { vi: 'tâm pháp', en: 'tâm pháp' },
 };
 
+const MODES: Array<{ id: ForgeMode; icon: typeof Layers; label: Text; note: Text }> = [
+  {
+    id: 'items',
+    icon: Sparkles,
+    label: { vi: 'Vật phẩm riêng', en: 'Separate items' },
+    note: { vi: 'Mỗi món dùng một mình, không có thưởng bộ.', en: 'Each item works on its own, with no set bonus.' },
+  },
+  {
+    id: 'set',
+    icon: Layers,
+    label: { vi: 'Cả bộ', en: 'A set' },
+    note: { vi: 'Rèn 2 đến 5 món và thưởng bộ, xuất chung một file .zip.', en: 'Forge 2 to 5 items and their set bonus, exported in one .zip.' },
+  },
+];
+
 export function ForgeWorkspace() {
-  const { items, addItem } = useForgeStore();
-  if (items.length > 0) return <ItemForge />;
+  const { items, forgeMode, setForgeMode } = useForgeStore();
+  return (
+    <div className="space-y-4">
+      <div role="group" aria-label={t('Muốn rèn gì', 'What to forge')} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {MODES.map(({ id, icon: Icon, label, note }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={forgeMode === id}
+            onClick={() => setForgeMode(id)}
+            className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition ${
+              forgeMode === id ? 'border-vermilion bg-vermilion/10' : 'border-border-warm bg-paper-card hover:border-gold'
+            }`}
+          >
+            <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${forgeMode === id ? 'text-vermilion' : 'text-ink-muted'}`} />
+            <span>
+              <span className="block text-sm font-bold text-ink">{pick(label)}</span>
+              <span className="block text-xs text-ink-muted">{pick(note)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {items.length > 0 ? <ItemForge /> : <NoItems />}
+    </div>
+  );
+}
+
+function NoItems() {
+  const addItem = useForgeStore((s) => s.addItem);
   return (
     <div className="studio-card">
       <h2 className="text-sm font-bold text-ink">{t('Mod chưa có pháp khí hay công pháp nào', 'This mod has no artifacts or techniques')}</h2>
@@ -124,6 +170,11 @@ function ItemForge() {
     deleteItem,
     updateItem,
     autoScaleSelectedPassives,
+    forgeMode,
+    setDraft,
+    importedItems,
+    setPiece,
+    toggleSetItem,
   } = useForgeStore();
 
   const item = items.find((x) => x.uid === selectedUid) || items[0];
@@ -143,6 +194,27 @@ function ItemForge() {
     () => [...bundle.issues, ...validateModFiles(bundle.files)].filter((i) => i.severity !== 'info'),
     [bundle],
   );
+  const setMode = forgeMode === 'set';
+  const [setOpen, setSetOpen] = useState(false);
+  const editingSet = setMode && setOpen;
+  const members = useMemo(
+    () => resolveSetMembers(setDraft, listSetCandidates(meta, items, importedItems)),
+    [setDraft, meta, items, importedItems],
+  );
+  const joined = members.filter((m) => m.grade < 8);
+  const missing = Math.max(0, 2 - joined.length);
+  const builtSet = useMemo(() => (editingSet ? buildSetFiles(meta, setDraft, members) : null), [editingSet, meta, setDraft, members]);
+  const openItem = (uid: string) => {
+    selectItem(uid);
+    setSetOpen(false);
+    setPreviewPath(null);
+  };
+  const addPiece = (kind?: Parameters<typeof addItem>[0]) => {
+    addItem(kind);
+    setSetOpen(false);
+    setPreviewPath(null);
+  };
+
   const errorCount = issues.filter((i) => i.severity === 'error').length;
   const isClean = issues.length === 0;
 
@@ -175,7 +247,7 @@ function ItemForge() {
         : null;
 
   const filePaths = Object.keys(bundle.files);
-  const ownPath = `content/items/${slug}.yaml`;
+  const ownPath = editingSet ? (builtSet?.contentPath ?? 'mod.yaml') : `content/items/${slug}.yaml`;
   const activePreviewPath =
     previewPath && filePaths.includes(previewPath) ? previewPath : filePaths.includes(ownPath) ? ownPath : filePaths[0];
 
@@ -255,43 +327,47 @@ function ItemForge() {
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       <div className="space-y-4 lg:col-span-7">
-        {/* Items of the mod */}
+        {/* Items of the mod, or of the set */}
         <div className="studio-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-ink">
-              {t('Vật phẩm trong mod', 'Items in this mod')} ({items.length})
+              {setMode
+                ? `${t('Các món của bộ (2 đến 5)', 'Items of the set (2 to 5)')} · ${joined.length}/${MAX_SET_ITEMS}`
+                : `${t('Vật phẩm trong mod', 'Items in this mod')} (${items.length})`}
             </h2>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => addItem()}
+                onClick={() => addPiece()}
                 className="inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
               >
                 <Plus className="h-3.5 w-3.5" /> {t('Thêm vật phẩm', 'Add item to mod')}
               </button>
               <button
                 type="button"
-                onClick={() => addItem('treasure')}
+                onClick={() => addPiece('treasure')}
                 className="inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
               >
                 <Plus className="h-3.5 w-3.5" /> {t('Thêm bảo vật', 'Add bảo vật')}
               </button>
               <button
                 type="button"
-                onClick={() => addItem('mind_art')}
+                onClick={() => addPiece('mind_art')}
                 className="inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
               >
                 <Plus className="h-3.5 w-3.5" /> {t('Thêm tâm pháp', 'Add tâm pháp')}
               </button>
               <button
                 type="button"
+                disabled={editingSet}
                 onClick={() => duplicateItem(item.uid)}
-                className="inline-flex items-center gap-1 rounded-md border border-border-warm bg-paper px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-ink"
+                className="disabled:opacity-40 inline-flex items-center gap-1 rounded-md border border-border-warm bg-paper px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-ink"
               >
                 <Copy className="h-3.5 w-3.5" /> {t('Nhân bản', 'Duplicate')}
               </button>
               <button
                 type="button"
+                disabled={editingSet}
                 onClick={() => deleteItem(item.uid)}
                 className="inline-flex items-center gap-1 rounded-md border border-border-warm bg-paper px-2.5 py-1.5 text-xs font-medium text-vermilion disabled:opacity-40"
               >
@@ -300,28 +376,41 @@ function ItemForge() {
             </div>
           </div>
 
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {items.map((it) => (
-              <button
-                key={it.uid}
-                type="button"
-                onClick={() => {
-                  selectItem(it.uid);
-                  setPreviewPath(null);
-                }}
-                className={`rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
-                  it.uid === item.uid
-                    ? 'border-vermilion bg-vermilion/10 font-semibold text-ink'
-                    : 'border-border-warm bg-white text-ink-muted hover:border-gold'
-                }`}
-              >
-                <div>{it.name || it.slug}</div>
-                <div className="font-mono text-[10px] text-ink-muted">
-                  {t('Bậc', 'Grade')} {it.grade} ({gradeName(it.grade)}) · {pick(ROLE_NAMES[roleOfDraft(it)])}
-                </div>
-              </button>
-            ))}
-          </div>
+          {setMode ? (
+            <SetPieces
+              members={members}
+              openUid={editingSet ? null : item.uid}
+              onOpen={openItem}
+              onPiece={setPiece}
+              onRemove={(ref) => toggleSetItem(ref)}
+              setOpen={editingSet}
+              missing={missing}
+              onOpenSet={() => {
+                setSetOpen(true);
+                setPreviewPath(null);
+              }}
+            />
+          ) : (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {items.map((it) => (
+                <button
+                  key={it.uid}
+                  type="button"
+                  onClick={() => openItem(it.uid)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                    it.uid === item.uid
+                      ? 'border-vermilion bg-vermilion/10 font-semibold text-ink'
+                      : 'border-border-warm bg-white text-ink-muted hover:border-gold'
+                  }`}
+                >
+                  <div>{it.name || it.slug}</div>
+                  <div className="font-mono text-[10px] text-ink-muted">
+                    {t('Bậc', 'Grade')} {it.grade} ({gradeName(it.grade)}) · {pick(ROLE_NAMES[roleOfDraft(it)])}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
           {carried && (
             <p className="mt-2 text-[11px] text-ink-muted">
               {t(
@@ -332,6 +421,10 @@ function ItemForge() {
           )}
         </div>
 
+        {editingSet ? (
+          <SetForm members={members} />
+        ) : (
+        <>
         {/* Basics */}
         <section className="studio-card space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-warm pb-2">
@@ -1122,6 +1215,8 @@ function ItemForge() {
             </div>
           )}
         </section>
+        </>
+        )}
       </div>
 
       {/* Check, stages and files */}
@@ -1149,13 +1244,24 @@ function ItemForge() {
               onClick={() => downloadZip(`${sanitizeSlug(meta.id, 'vi_du')}.zip`, bundle.files, bundle.binaryAssets)}
               className="inline-flex shrink-0 items-center gap-1 rounded-md bg-ink px-2.5 py-1 text-[11px] font-semibold text-paper hover:bg-ink/85"
             >
-              <Download className="h-3 w-3" /> {t('Tải .zip', 'Download .zip')}
+              <Download className="h-3 w-3" />{' '}
+              {setMode && missing === 0 ? t('Tải bộ (.zip)', 'Download set (.zip)') : t('Tải .zip', 'Download .zip')}
             </button>
           </div>
+          {setMode && missing > 0 && (
+            <p className="flex items-start gap-1.5 rounded-lg border border-gold/50 bg-gold/10 px-3 py-2 text-xs text-ink">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gold" />
+              {t(
+                `Thêm ${missing} món nữa để thành bộ. Tải bây giờ thì mod chưa có bộ.`,
+                `Add ${missing} more ${missing === 1 ? 'item' : 'items'} to complete the set. A mod downloaded now has no set.`,
+              )}
+            </p>
+          )}
           <CorrectionList corrections={bundle.corrections} />
           <IssueList issues={issues} />
         </div>
 
+        {!editingSet && (
         <div className="studio-card">
           <h3 className="mb-2 text-sm font-bold text-ink">
             {t('Các giai đoạn', 'Stages')} ({stages.length})
@@ -1193,6 +1299,7 @@ function ItemForge() {
             </table>
           </div>
         </div>
+        )}
 
         <div className="studio-card flex flex-col">
           <div className="mb-2 flex items-center justify-between">

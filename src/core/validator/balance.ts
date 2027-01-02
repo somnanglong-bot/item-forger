@@ -37,10 +37,12 @@ import {
   type Loose,
   type Say,
   SCHOOL_PASSIVES,
+  hasTag,
   SCHOOL_PASSIVE_GRADE,
   WEAPON_POWER_MAX,
   fitSkill,
   fitTraits,
+  schoolPassivesFor,
   schoolPassivesOf,
   tagsForSkill,
 } from '../rules/skillRules';
@@ -106,21 +108,22 @@ export function applyItemRules(entry: Entry, say: Say): Entry {
     const intentKeys = EVIL_SKILL_KEYS.filter((key) => fitted.some((skill) => key in skill));
     if (intentKeys.length > 0 && !isEvilEntry(next)) addTag('demonic', 'EVIL_ITEM_ONLY', intentKeys.join(', '));
     for (const tag of new Set(fitted.flatMap(tagsForSkill))) {
-      if (!tagsOf(next).includes(tag)) addTag(tag, 'TAG_REQUIRED', t('chiêu này', 'this skill'));
+      if (!hasTag(tagsOf(next), tag)) addTag(tag, 'TAG_REQUIRED', t('chiêu này', 'this skill'));
     }
   }
 
   if (entry.school_passive !== undefined) {
     const before = schoolPassivesOf(entry.school_passive);
-    const kept = [...new Set(before)].filter((key) => key in SCHOOL_PASSIVES);
+    const usable = schoolPassivesFor(entry.type);
+    const kept = [...new Set(before)].filter((key) => usable.includes(key));
     const allowed = skills.length === 0 && grade >= SCHOOL_PASSIVE_GRADE ? kept : [];
     if (
       allowed.length !== before.length &&
       say(
         'SCHOOL_PASSIVE',
         true,
-        `school_passive chỉ dùng cho tâm pháp và bảo vật không có chiêu, từ bậc ${SCHOOL_PASSIVE_GRADE}, với ${Object.keys(SCHOOL_PASSIVES).join(', ')}.`,
-        `school_passive only works on items without a skill, from grade ${SCHOOL_PASSIVE_GRADE}, with ${Object.keys(SCHOOL_PASSIVES).join(', ')}.`,
+        `school_passive chỉ dùng cho tâm pháp và bảo vật không có chiêu, từ bậc ${SCHOOL_PASSIVE_GRADE}; loại này nhận ${usable.join(', ')}.`,
+        `school_passive only works on items without a skill, from grade ${SCHOOL_PASSIVE_GRADE}; this type takes ${usable.join(', ')}.`,
       )
     ) {
       if (allowed.length > 0) next.school_passive = allowed;

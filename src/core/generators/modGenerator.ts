@@ -28,7 +28,7 @@ import {
   roundNum,
   sanitizeSlug,
 } from '../rules/gameRules';
-import { SCHOOL_PASSIVES, SCHOOL_PASSIVE_GRADE, SPECIAL_KEYS, tagsForSkill } from '../rules/skillRules';
+import { SCHOOL_PASSIVES, SCHOOL_PASSIVE_GRADE, SPECIAL_KEYS, hasTag, schoolPassivesFor, tagsForSkill } from '../rules/skillRules';
 import { fitSet, rebalanceEntry } from '../validator/balance';
 import { kindOf } from '../content/catalog';
 import type { Finding } from '../content/contentRules';
@@ -159,9 +159,9 @@ export function missingTags(item: ItemDraft, tags = tagList(item)): string[] {
     if (!evil && EVIL_SKILL_KEYS.some((key) => key in skill)) needed.push('demonic');
     needed.push(...tagsForSkill(skill));
   } else if (item.grade >= SCHOOL_PASSIVE_GRADE) {
-    needed.push(...item.schoolPassives.map((key) => SCHOOL_PASSIVES[key]?.tag).filter(Boolean));
+    needed.push(...schoolPassivesFor(item.type).filter((key) => item.schoolPassives.includes(key)).map((key) => SCHOOL_PASSIVES[key].tag));
   }
-  return [...new Set(needed)].filter((tag) => !tags.includes(tag));
+  return [...new Set(needed)].filter((tag) => !hasTag(tags, tag));
 }
 
 /** Items of a draft as they are exported: whatever breaks a rule of the game is corrected and told to `changes`. */

@@ -23,6 +23,8 @@ import {
   type Span,
   type SpecialKey,
   TRAIT_ACTIONS,
+  raceValue,
+  withMark,
   TRAIT_EVENTS,
   basesFor,
   conditionRule,
@@ -136,7 +138,7 @@ function EffectFields({ effect, skillType, taken = [], onChange }: EffectFieldsP
         </Field>
         {effect.kind === 'mark' && (
           <Field className="col-span-2" label={t('Ấn', 'Mark')}>
-            <Select value={String(effect.mark ?? '')} options={MARKS} onChange={(mark) => set('mark', mark)} />
+            <Select value={String(effect.mark ?? '')} options={MARKS} onChange={(mark) => onChange(withMark(effect, mark))} />
           </Field>
         )}
         {rule && (
@@ -238,19 +240,20 @@ export function EffectList({ effects, skillType, onChange }: { effects: SkillEff
 
 interface ConditionFieldsProps {
   value: unknown;
-  inTrait?: boolean;
+  /** Event of the trait the condition belongs to. */
+  event?: string;
   /** Shown as the choice without a condition. */
   none?: string;
   onChange: (condition: Loose | undefined) => void;
 }
 
-function ConditionFields({ value, inTrait = false, none, onChange }: ConditionFieldsProps) {
+function ConditionFields({ value, event, none, onChange }: ConditionFieldsProps) {
   const when = isLoose(value) ? value : {};
   const key = Object.keys(when).find((k) => k !== 'minStacks') ?? '';
   const rule = conditionRule(key);
   const set = (next: unknown) => onChange({ ...when, [key]: next });
-  const options = CONDITIONS.filter((c) => inTrait || !c.traitOnly).map((c) => ({ value: c.key, label: c.label }));
-  const races = Array.isArray(when[key]) ? (when[key] as unknown[]).map(String) : [];
+  const options = CONDITIONS.filter((c) => (event !== undefined || !c.traitOnly) && (!c.on || c.on === event || c.key === key)).map((c) => ({ value: c.key, label: c.label }));
+  const races = Array.isArray(when[key]) ? (when[key] as unknown[]).map(raceValue) : [];
   return (
     <>
       <Field className="col-span-2" label={t('Điều kiện', 'Condition')}>
@@ -270,7 +273,7 @@ function ConditionFields({ value, inTrait = false, none, onChange }: ConditionFi
       )}
       {rule?.input === 'mark' && (
         <Field label={t('Ấn nào', 'Which mark')}>
-          <Select value={String(when[key])} options={[{ value: 'any', label: t('ấn bất kỳ', 'any mark') }, ...MARKS]} onChange={set} />
+          <Select value={when[key] === 'phu' ? 'talisman' : String(when[key])} options={[{ value: 'any', label: t('ấn bất kỳ', 'any mark') }, { value: 'talisman', label: t('ấn phù bất kỳ', 'any talisman mark') }, ...MARKS]} onChange={set} />
         </Field>
       )}
       {rule?.input === 'hp' && <SpanField label={t('Khí huyết dưới', 'Vitality below')} span={SKILL_SPANS.hpBelow} value={when[key]} onChange={set} />}
@@ -521,8 +524,9 @@ function TraitFields({ line, onChange }: { line: Loose; onChange: (line: Loose) 
 
   const changeEvent = (next: string) => {
     // Filters belong to one event; a base may not exist on the next.
-    const { on: _on, own: _own, by: _by, every: _every, minTargets: _min, nthTalisman: _nth, minCooldown: _cd, ...rest } = line;
+    const { on: _on, own: _own, by: _by, every: _every, minTargets: _min, minCooldown: _cd, ...rest } = line;
     const out: Loose = { on: next, ...(['cast', 'hit'].includes(next) ? { own: true } : {}), ...rest };
+    if (isLoose(out.when) && Object.keys(out.when).some((key) => (conditionRule(key)?.on ?? next) !== next)) delete out.when;
     const usable = basesFor(out.do, next);
     if (out.base !== undefined && !usable.includes(String(out.base))) {
       out.base = usable[0];
@@ -549,7 +553,7 @@ function TraitFields({ line, onChange }: { line: Loose; onChange: (line: Loose) 
         <Field className="col-span-2" label={t('Làm gì', 'What happens')}>
           <Select value={String(line.do ?? '')} options={TRAIT_ACTIONS} onChange={changeAction} />
         </Field>
-        <ConditionFields value={line.when} inTrait none={t('không cần', 'none')} onChange={(when) => set('when', when)} />
+        <ConditionFields value={line.when} event={on} none={t('không cần', 'none')} onChange={(when) => set('when', when)} />
         {action && (
           <SpanField label="chance" tip={t('Xác suất xảy ra. 1 là luôn luôn.', 'Probability it happens. 1 is always.')} span={harm ? [0.1, 0.85] : [0.1, 1]} value={line.chance ?? 1} onChange={(n) => set('chance', n < 1 ? n : undefined)} />
         )}

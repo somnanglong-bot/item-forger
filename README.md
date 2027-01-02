@@ -52,7 +52,7 @@ These values come from the wiki because the docs do not state them:
 - **`spell_power`.** Each grade has its own limit, outside the shared passive budget.
 - **Grade 8 fee.** The standard is 13.
 - **The ±20% range around the standard fee**, for grades 1 to 7.
-- **Effects, skill rules and traits** (`src/core/rules/skillRules.ts`). What the game refuses comes from the mod docs. The usual ranges are the lowest and highest numbers in the 732 skills and 267 items with traits; the game does not check them.
+- **Effects, skill rules and traits** (`src/core/rules/skillRules.ts`). What the game refuses comes from the mod docs. The usual ranges are the lowest and highest numbers in the 753 skills and 268 items with traits of game version 0.3.7e; the game does not check them. All 1,200 techniques and artifacts of that version pass these rules unchanged.
 - **Grade 8.** The game does not check it, so the app applies the limits of grade 7, with a little more room for skill power and fee.
 
 **Light** (`light`, based on fire). The element, Radiance and the effect `illuminated` come from the mod template of game version 0.3.7e, and the usual numbers from its 27 Light items. The app does not enforce the Radiance bonus: the game adds it in battle.

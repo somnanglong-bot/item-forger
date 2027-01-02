@@ -1,6 +1,8 @@
 import Ajv, { type ErrorObject } from 'ajv';
 import yaml from 'js-yaml';
 import type { ValidatorIssue } from '../types';
+import { kindOf } from '../content/catalog';
+import { checkContent } from '../content/contentRules';
 import { t } from '../i18n';
 import {
   type Entry,
@@ -201,6 +203,11 @@ export function validateModFiles(files: Record<string, string>): ValidatorIssue[
   const knownIds = new Set<string>(csvIds(files));
   const itemGrades = new Map<string, number>();
   const sets: Array<{ path: string; entry: Entry }> = [];
+  const entries: Array<{ path: string; id: string; entry: Entry; patch?: boolean }> = [];
+  const readPatch = (path: string, map: unknown) => {
+    if (isObject(map)) for (const [id, entry] of Object.entries(map)) if (isObject(entry)) entries.push({ path, id, entry, patch: true });
+  };
+  readPatch('mod.yaml', meta.patch);
 
   for (const [path, raw] of Object.entries(files)) {
     if (!isContentPath(path)) continue;
@@ -215,7 +222,10 @@ export function validateModFiles(files: Record<string, string>): ValidatorIssue[
       add('error', path, 'EMPTY_CONTENT_FILE', t('File rỗng hoặc sai cấu trúc.', 'The file is empty or has the wrong structure.'));
       continue;
     }
-    if (isPatchMap(parsed)) continue;
+    if (isPatchMap(parsed)) {
+      readPatch(path, parsed);
+      continue;
+    }
     if (isObject(parsed) && !('id' in parsed) && WRAPPER_KEYS.some((k) => k in parsed)) {
       add(
         'error',
@@ -254,7 +264,8 @@ export function validateModFiles(files: Record<string, string>): ValidatorIssue[
           t('Muốn thay vật gốc của game thì khai báo id trong overrides của mod.yaml.', 'To replace an entry of the base game, list its id under overrides in mod.yaml.'),
         );
       }
-      // The rules below know only items and sets with English keys.
+      entries.push({ path, id, entry });
+      // Items and sets have rules of their own, for English keys.
       if (vietnameseKeys || !/^(item|bo)\./.test(id)) return;
 
       const gear = entry.type === 'artifact' || entry.type === 'technique' || id.startsWith('bo.');
@@ -276,6 +287,27 @@ export function validateModFiles(files: Record<string, string>): ValidatorIssue[
     });
   }
   for (const { path, entry } of sets) issues.push(...checkSet(entry, path, itemGrades));
+
+  // The structure of every kind, as far as the catalog of the game's types knows it
+  if (!vietnameseKeys) {
+    const byId = new Map(entries.filter((e) => !e.patch).map((e) => [e.id, e.entry]));
+    for (const { path, id, entry, patch } of entries) {
+      const own = id.startsWith('bo.') || (id.startsWith('item.') && (entry.type === 'artifact' || entry.type === 'technique'));
+      const found = checkContent(entry, kindOf(id), {
+        modId,
+        known: knownIds,
+        patch,
+        itemType: (x) => byId.get(x)?.type,
+        eventOf: (x) => byId.get(x),
+      });
+      for (const f of found) {
+        // Ids added by the script are not visible here.
+        if (f.code === 'MISSING_REF' && scriptAddsContent) continue;
+        if (own && !patch && !f.code.endsWith('_REF')) continue;
+        add('warning', path, `CONTENT_${f.code}`, `${id} › ${f.path}: ${f.message}`);
+      }
+    }
+  }
 
   // 4. Translations. Each language is its own list; ids of the base game are allowed.
   const seenByLanguage = new Map<string, Map<string, string>>();

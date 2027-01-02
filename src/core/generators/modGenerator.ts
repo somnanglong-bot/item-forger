@@ -2,6 +2,7 @@ import yaml from 'js-yaml';
 import JSZip from 'jszip';
 import type {
   CarriedPackage,
+  ContentDraft,
   FixChangeLog,
   ImportedModItem,
   ItemDraft,
@@ -29,6 +30,11 @@ import {
 } from '../rules/gameRules';
 import { SCHOOL_PASSIVES, SCHOOL_PASSIVE_GRADE, SPECIAL_KEYS, tagsForSkill } from '../rules/skillRules';
 import { fitSet, rebalanceEntry } from '../validator/balance';
+import { kindOf } from '../content/catalog';
+import type { Finding } from '../content/contentRules';
+import { buildContents, readPath, showEntry } from '../content/drafts';
+import { readPackEntries } from '../handbook';
+import { csvIds, hasModPrefix } from '../modFiles';
 import { buildUpgradeCosts, buildUpgradeLines, generateMainJs } from './mainJs';
 
 export { generateMainJs };
@@ -44,6 +50,9 @@ export interface GeneratedModBundle {
   issues: ValidatorIssue[];
   /** What was changed so that nothing in the mod breaks a rule of the game. */
   corrections: FixChangeLog[];
+  /** Ids of the exported entries of other kinds, and what is wrong with each draft by uid. */
+  contentIds: string[];
+  findings: Map<string, Finding[]>;
 }
 
 export const dumpYaml = (value: unknown) => yaml.dump(value, { lineWidth: 120, noRefs: true });
@@ -485,6 +494,7 @@ export function generateModBundle(
   setDraft?: SetDraft | null,
   importedItems: ImportedModItem[] = [],
   carriedPackage: CarriedPackage | null = null,
+  contents: ContentDraft[] = [],
 ): GeneratedModBundle {
   const safeMod = sanitizeSlug(meta.id, 'vi_du');
   const carried = carriedPackage && renameCarriedMod(carriedPackage, safeMod);
@@ -495,7 +505,7 @@ export function generateModBundle(
   const corrections: FixChangeLog[] = [];
 
   const script = typeof carried?.modYaml.script === 'string' ? carried.modYaml.script : 'main.js';
-  files['mod.yaml'] = dumpYaml({
+  const modYaml: Entry = {
     ...(carried?.modYaml ?? {}),
     id: safeMod,
     name: meta.name.trim() || safeMod,
@@ -504,7 +514,8 @@ export function generateModBundle(
     api_version: carried?.modYaml.api_version ?? 1,
     content_keys: 'en',
     script,
-  });
+  };
+  files['mod.yaml'] = '';
 
   // Files of an imported mod that the forge does not edit
   for (const [path, base64] of Object.entries(carried?.assets ?? {})) binaryAssets[path] = base64ToBytes(base64);
@@ -567,22 +578,47 @@ export function generateModBundle(
     }
   }
 
-  // Items deleted or renamed in the forge leave no translation behind.
+  // Entries of every other kind
+  const built = buildContents(safeMod, contents, { others: contents.length > 0 ? readPackEntries(files) : [], extraIds: carriedIds(files, script), corrections });
+  issues.push(...built.issues);
+  for (const [path, entries] of built.files) {
+    const keep = path in (carried?.files ?? {}) ? safeLoad(files[path]) : undefined;
+    const own = built.exported.get(String(entries[0].id))?.file === path;
+    if (own) files[path] = dumpYaml([...(Array.isArray(keep) ? keep : keep ? [keep] : []), ...entries]);
+    else files[freePath(files, path)] = dumpYaml(entries);
+  }
+  if (Object.keys(built.patch).length > 0) {
+    const before = asObject(modYaml.patch);
+    modYaml.patch = { ...before, ...Object.fromEntries(Object.entries(built.patch).map(([id, fields]) => [id, { ...asObject(before[id]), ...fields }])) };
+  }
+  for (const [id, draft] of built.exported) {
+    const folder = { item: 'items', enemy: 'enemies' }[kindOf(id)];
+    const bytes = draft.icon && dataUrlToBytes(draft.icon.dataUrl);
+    if (!folder || !bytes) continue;
+    const path = `img/${folder}/${id.slice(id.indexOf('.') + 1)}`;
+    for (const ext of ['png', 'webp']) delete binaryAssets[`${path}.${ext}`];
+    binaryAssets[`${path}.${draft.icon!.mimeType.includes('webp') ? 'webp' : 'png'}`] = bytes;
+  }
+
+  // Entries deleted or renamed in the forge leave no translation behind, and a rewritten text replaces its old translations.
   if (carried) {
-    const present = new Set(exported.map((x) => x.id));
+    const present = new Set([...exported.map((x) => x.id), ...built.exported.keys()]);
     for (const path of Object.keys(carried.files)) {
       if (!/^i18n\/[^/]+\/(?!_).+\.ya?ml$/i.test(path)) continue;
       const ids = Object.keys(asObject(safeLoad(files[path])));
       const removed = new Set(
-        ids.filter((id) => id.startsWith(`item.${carried.sourceModId}_`) && !present.has(id) && !carriedContentHas(carried, id)),
+        ids.filter((id) => hasModPrefix(id, carried.sourceModId) && !present.has(id) && !carriedContentHas(carried, id)),
       );
-      const text = removed.size > 0 ? carriedTranslation(files[path], removed) : files[path];
+      let text: string | null = removed.size > 0 ? carriedTranslation(files[path], removed) : files[path];
+      if (text !== null) text = withoutOldTexts(text, built.exported, safeMod);
       if (text === null) delete files[path];
       else files[path] = text;
     }
   }
 
-  if (!(script in files)) {
+  if (exported.length === 0 && !(script in files)) {
+    delete modYaml.script; // without forged items there is no panel to show
+  } else if (!(script in files)) {
     const prices = new Map(exported.map((x) => [x.id, x.price]));
     const lines = buildUpgradeLines(exported);
     files[script] = generateMainJs({
@@ -594,10 +630,13 @@ export function generateModBundle(
     });
   }
 
-  if (!('README.md' in files)) files['README.md'] = buildReadme(meta, safeMod, exported.length, setId);
-  if (!('images.md' in files)) files['images.md'] = prompts.join('\n');
+  files['mod.yaml'] = dumpYaml(modYaml);
 
-  return { files, binaryAssets, itemIds: exported.map((x) => x.id), setId, issues, corrections };
+  const contentIds = [...built.exported.keys()];
+  if (!('README.md' in files)) files['README.md'] = buildReadme(meta, safeMod, exported.length, contentIds.length, setId);
+  if (items.length > 0 && !('images.md' in files)) files['images.md'] = prompts.join('\n');
+
+  return { files, binaryAssets, itemIds: exported.map((x) => x.id), setId, issues, corrections, contentIds, findings: built.findings };
 }
 
 function safeLoad(raw: string): unknown {
@@ -609,39 +648,57 @@ function safeLoad(raw: string): unknown {
 }
 
 function carriedContentHas(carried: CarriedPackage, id: string): boolean {
-  return Object.entries(carried.files).some(([path, text]) => /^content\//i.test(path) && text.includes(id));
+  return Object.entries(carried.files).some(([path, text]) => !/^i18n\//i.test(path) && text.includes(id));
 }
 
-function buildReadme(meta: ModMeta, safeMod: string, count: number, setId: string | null): string {
+/** Ids that CSV tables and the script of an opened mod may add. */
+function carriedIds(files: Record<string, string>, script: string): string[] {
+  return [...csvIds(files), ...((files[script] ?? '').match(/\b[a-z_]+(?:\.[a-z0-9_]+)+/g) ?? [])];
+}
+
+/** Drops translations of texts that were rewritten in the forge, because the game shows the translation instead of the text. */
+function withoutOldTexts(raw: string, contents: Map<string, ContentDraft>, modId: string): string | null {
+  const parsed = asObject(safeLoad(raw));
+  let changed = false;
+  const kept = Object.entries(parsed).flatMap(([id, fields]) => {
+    const draft = contents.get(id);
+    if (!draft?.source || draft.source === draft.data) return [[id, fields]];
+    const [source, data] = [showEntry(draft.source, modId), showEntry(draft.data, modId)];
+    const same = Object.entries(asObject(fields)).filter(([path]) => JSON.stringify(readPath(source, path)) === JSON.stringify(readPath(data, path)));
+    if (same.length === Object.keys(asObject(fields)).length) return [[id, fields]];
+    changed = true;
+    return same.length > 0 ? [[id, Object.fromEntries(same)]] : [];
+  });
+  if (!changed) return raw;
+  return kept.length > 0 ? dumpYaml(Object.fromEntries(kept)) : null;
+}
+
+function buildReadme(meta: ModMeta, safeMod: string, count: number, contentCount: number, setId: string | null): string {
   return t(
     `# ${meta.name} (\`${safeMod}\`)
 
 - **Phiên bản:** ${meta.version}
 - **Tác giả:** ${meta.author}
-- **Số vật phẩm:** ${count}
-${setId ? `- **Bộ trang bị:** \`${setId}\`\n` : ''}
+${count > 0 ? `- **Số vật phẩm:** ${count}\n` : ''}${contentCount > 0 ? `- **Nội dung khác (sự kiện, kẻ địch…):** ${contentCount}\n` : ''}${setId ? `- **Bộ trang bị:** \`${setId}\`\n` : ''}
 ## Cài đặt
 
 1. Mở game, vào **Cài đặt**, **Mods**, **Cài mod**.
 2. Chọn file \`${safeMod}.zip\`.
 3. Bật mod và tải lại trang.
-4. Mở bảng của mod trong game để nhận và nâng bậc vật phẩm.
-
+${count > 0 ? '4. Mở bảng của mod trong game để nhận và nâng bậc vật phẩm.\n' : ''}
 Nếu game không khởi động được, thêm \`?nomods\` vào cuối địa chỉ.
 `,
     `# ${meta.name} (\`${safeMod}\`)
 
 - **Version:** ${meta.version}
 - **Author:** ${meta.author}
-- **Items:** ${count}
-${setId ? `- **Set:** \`${setId}\`\n` : ''}
+${count > 0 ? `- **Items:** ${count}\n` : ''}${contentCount > 0 ? `- **Other content (events, enemies…):** ${contentCount}\n` : ''}${setId ? `- **Set:** \`${setId}\`\n` : ''}
 ## Install
 
 1. In the game, open **Settings**, **Mods**, **Install mod**.
 2. Choose \`${safeMod}.zip\`.
 3. Turn the mod on and reload the page.
-4. Open the mod's panel in the game to get and upgrade the items.
-
+${count > 0 ? "4. Open the mod's panel in the game to get and upgrade the items.\n" : ''}
 If the game no longer starts, add \`?nomods\` to the end of the address.
 `,
   );

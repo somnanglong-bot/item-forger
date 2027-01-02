@@ -1,4 +1,4 @@
-export type WorkspaceTab = 'forge' | 'set' | 'checker';
+export type WorkspaceTab = 'forge' | 'set' | 'content' | 'handbook' | 'checker';
 
 export type ItemCategory = 'artifact' | 'technique';
 
@@ -156,6 +156,20 @@ export interface ImportedModItem {
   icon?: { base64: string; ext: string } | null;
 }
 
+/** An entry of any kind other than the artifacts and techniques of the first tab. */
+export interface ContentDraft {
+  uid: string;
+  /** Changes a few fields of an entry of the base game instead of adding a new one. */
+  patch?: boolean;
+  /** The entry with its `id`. Ids of the mod are stored with a placeholder for the mod id, so renaming the mod is safe. */
+  data: Record<string, unknown>;
+  /** File of an opened mod the entry came from. */
+  file?: string;
+  /** The entry as it was opened, to notice which translated texts were rewritten. */
+  source?: Record<string, unknown>;
+  icon?: IconAsset | null;
+}
+
 /** Everything of an imported mod that the forge does not edit but must export again. */
 export interface CarriedPackage {
   sourceModId: string;
@@ -221,6 +235,7 @@ export interface FixReport {
   fixedFiles: Record<string, string>;
   binaryAssets: Record<string, Uint8Array>;
   parsedItems: ItemDraft[];
+  parsedContents: ContentDraft[];
   parsedMeta: ModMeta;
   carried: CarriedPackage;
   /** False when the content uses the original Vietnamese keys, which the forge cannot edit. */

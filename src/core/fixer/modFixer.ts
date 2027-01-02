@@ -2,6 +2,7 @@ import yaml from 'js-yaml';
 import JSZip from 'jszip';
 import type {
   CarriedPackage,
+  ContentDraft,
   DiffLine,
   ElementKind,
   FixChangeLog,
@@ -50,6 +51,8 @@ import {
   isOutdatedGeneratedScript,
   readUpgradeYears,
 } from '../generators/mainJs';
+import { isKnownKind, kindOf } from '../content/catalog';
+import { storeEntry } from '../content/drafts';
 import { bytesToBase64, dumpYaml } from '../generators/modGenerator';
 import { applyItemRules, applySetRules, fitSet, hardOnly, readPassives, rebalanceEntry } from '../validator/balance';
 import { inspectMainJsAst } from '../validator/mainJsAst';
@@ -463,8 +466,9 @@ function buildForgePackage(
   script: string,
   files: Record<string, string>,
   binary: Record<string, Uint8Array>,
-): { items: ItemDraft[]; carried: CarriedPackage } {
+): { items: ItemDraft[]; contents: ContentDraft[]; carried: CarriedPackage } {
   const items: ItemDraft[] = [];
+  const contents: ContentDraft[] = [];
   const loadedIds = new Set<string>();
   const carriedFiles: Record<string, string> = {};
   const assets = { ...binary };
@@ -483,8 +487,13 @@ function buildForgePackage(
     const rest = list.filter((entry) => {
       if (!isObject(entry)) return true;
       const id = String(entry.id ?? '');
-      const editable = id.startsWith(`item.${modId}_`) && (entry.type === 'artifact' || entry.type === 'technique');
-      if (!editable) return true;
+      const kind = kindOf(id);
+      if (!id.startsWith(`${kind}.${modId}_`) || !isKnownKind(kind)) return true;
+      if (kind !== 'item' || (entry.type !== 'artifact' && entry.type !== 'technique')) {
+        const data = storeEntry(entry, modId);
+        contents.push({ uid: newUid(), data, source: data, file: path });
+        return false;
+      }
       const draft = entryToItemDraft(entry, modId);
       const icon = findIcon(assets, id);
       if (icon) {
@@ -522,6 +531,7 @@ function buildForgePackage(
 
   return {
     items,
+    contents,
     carried: {
       sourceModId: modId,
       modYaml: extraYaml,
@@ -804,9 +814,10 @@ export async function analyzeAndFixModZip(
     fixedFiles: files,
     binaryAssets,
     parsedItems: forge.items,
+    parsedContents: forge.contents,
     parsedMeta,
     carried: forge.carried,
-    editable: !vietnameseKeys && forge.items.length > 0,
+    editable: !vietnameseKeys && forge.items.length + forge.contents.length > 0,
   };
 }
 

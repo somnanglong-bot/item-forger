@@ -22,11 +22,23 @@ The interface is available in English and Vietnamese (switch at the top right).
    - Grade 8 items cannot join. In a set with a grade 1 item, a character stat bonus becomes `max_hp`.
    - The combo skill can be of any type, with effects and special rules, and the full set can strengthen the skills of its items (`chieu_bo`). A bonus above the set budget is lowered on export.
 
-3. **Check an existing mod**
+3. **Events, enemies and more**
+   - Every kind of content a mod can hold: 58 kinds, from events, chains, secret realms, enemies and their skills to recipes, all item types, loot tables, characters, dialogue, origins, titles and maps.
+   - Starting points for the common ones (a find, a fight, a check, a shop, a bounty, an ambush, a boss with its skill, a pill with its recipe, a whole secret realm…), a blank entry for every other kind, and changes to an entry of the base game (`patch` in `mod.yaml`).
+   - The form is built from the game's own types: required fields, allowed values, 280 effects and 235 conditions, each with its explanation. Any entry can also be edited as YAML.
+   - Entries that refer to each other follow a new id or mod id. Numbers outside the limits are corrected and listed. An entry the game would refuse is left out of the export, with the reason, because one bad entry costs a mod all its content.
+
+4. **Handbook**
+   - Looks up the mod the way players will: where an item comes from (drops, events, shops, loot tables, recipes), what it is used in, what an enemy drops, where an event happens. Search works without accents.
+   - Names content a player may never meet, and adds an event or enemy that gives an item.
+   - Follows the logic of the game's own Handbook mod (`game_wiki`), applied to the mod being built. Entries of the base game are not included.
+
+5. **Check an existing mod**
    - Reads a mod `.zip` and, optionally, the output of the game's validator.
    - Repairs scripts that do not register the mod, `items:` wrappers, missing or invalid ids, repeated translations and incomplete set steps. Files without problems keep their exact text; files that cannot be read are kept and reported.
    - Numbers outside the limits are reported and moved to accepted values; untick the box to only report them.
-   - "Open in the forge" loads the artifacts and techniques and keeps everything else in the mod for the next export.
+   - Entries of all kinds are checked against the game's types: missing fields, unknown names, broken references.
+   - "Open in the forge" loads all entries with English keys and keeps the other files of the mod for the next export.
 
 ### Where the limits come from
 
@@ -40,6 +52,10 @@ These values come from the wiki because the docs do not state them:
 - **The ±20% range around the standard fee**, for grades 1 to 7.
 - **Effects, skill rules and traits** (`src/core/rules/skillRules.ts`). What the game refuses comes from the mod docs. The usual ranges are the lowest and highest numbers in the 732 skills and 267 items with traits; the game does not check them.
 - **Grade 8.** The game does not check it, so the app applies the limits of grade 7, with a little more room for skill power and fee.
+
+The structure of all other kinds (`src/core/content/catalogData.ts`) is generated from the official mod template of game version 0.3.5h. To update it, unzip a newer template and run `node scripts/build-content-catalog.mjs <template folder>`.
+
+Not covered: balance constants, mod options, themes and JavaScript hooks. The app does not know the ids of the base game, so it cannot tell whether such an id exists.
 
 Estimates: what `spell_power` and a skill bonus (`chieu_bo`) cost in a set. Traits have no known budget, so only their form and ranges are checked.
 

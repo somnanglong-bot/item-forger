@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Download, Layers, Trash2, Upload } from 'lucide-react';
 import { useForgeStore } from '@/store/useForgeStore';
+import { useModBundle } from '@/store/useModBundle';
 import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
 import { SET_SKILL_BONUS, getGradeInfo, readSkillShape, sanitizeSlug, skillPowerRange } from '@/core/rules/gameRules';
@@ -9,7 +10,6 @@ import {
   FALLBACK_SET_HP,
   buildSetFiles,
   comboSkill,
-  generateModBundle,
   listSetCandidates,
   resolveSetMembers,
 } from '@/core/generators/modGenerator';
@@ -39,7 +39,6 @@ export function SetBuilderWorkspace() {
     items,
     setDraft,
     importedItems,
-    carried,
     updateSetDraft,
     toggleSetItem,
     addImportedItems,
@@ -51,10 +50,7 @@ export function SetBuilderWorkspace() {
   const candidates = useMemo(() => listSetCandidates(meta, items, importedItems), [meta, items, importedItems]);
   const members = useMemo(() => resolveSetMembers(setDraft, candidates), [setDraft, candidates]);
   const builtSet = useMemo(() => buildSetFiles(meta, setDraft, members), [meta, setDraft, members, lang]);
-  const bundle = useMemo(
-    () => generateModBundle(meta, items, setDraft, importedItems, carried),
-    [meta, items, setDraft, importedItems, carried, lang],
-  );
+  const bundle = useModBundle();
   const issues = useMemo(
     () => (builtSet ? validateModFiles(bundle.files).filter((i) => i.severity !== 'info') : []),
     [builtSet, bundle],

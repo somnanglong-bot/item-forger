@@ -1,7 +1,7 @@
-import { Download, Hammer, Layers, RotateCcw, ShieldCheck } from 'lucide-react';
+import { BookOpen, Download, Hammer, Layers, RotateCcw, ScrollText, ShieldCheck } from 'lucide-react';
 import { useForgeStore } from '@/store/useForgeStore';
+import { useModBundle } from '@/store/useModBundle';
 import { sanitizeSlug } from '@/core/rules/gameRules';
-import { generateModBundle } from '@/core/generators/modGenerator';
 import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
 import { confirmDialog } from '@/core/dialog';
@@ -12,7 +12,9 @@ import type { WorkspaceTab } from '@/core/types';
 const TABS: Array<{ id: WorkspaceTab; label: Text; icon: typeof Hammer }> = [
   { id: 'forge', label: { vi: '1. Luyện vật phẩm', en: '1. Forge items' }, icon: Hammer },
   { id: 'set', label: { vi: '2. Ghép bộ', en: '2. Build a set' }, icon: Layers },
-  { id: 'checker', label: { vi: '3. Kiểm tra mod có sẵn', en: '3. Check an existing mod' }, icon: ShieldCheck },
+  { id: 'content', label: { vi: '3. Sự kiện, kẻ địch và hơn nữa', en: '3. Events, enemies and more' }, icon: ScrollText },
+  { id: 'handbook', label: { vi: '4. Cẩm nang', en: '4. Handbook' }, icon: BookOpen },
+  { id: 'checker', label: { vi: '5. Kiểm tra mod có sẵn', en: '5. Check an existing mod' }, icon: ShieldCheck },
 ];
 
 export function ModMetaBar() {
@@ -23,15 +25,11 @@ export function ModMetaBar() {
     setActiveTab,
     meta,
     updateMeta,
-    items,
-    setDraft,
-    importedItems,
-    carried,
     resetAll,
   } = useForgeStore();
+  const bundle = useModBundle();
 
   const handleQuickExport = async () => {
-    const bundle = generateModBundle(meta, items, setDraft, importedItems, carried);
     await downloadZip(`${sanitizeSlug(meta.id, 'vi_du')}.zip`, bundle.files, bundle.binaryAssets);
   };
 

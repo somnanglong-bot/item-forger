@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useForgeStore } from '@/store/useForgeStore';
+import { useModBundle } from '@/store/useModBundle';
 import { type Text, pick, t } from '@/core/i18n';
 import { downloadZip } from '@/core/download';
 import {
@@ -55,7 +56,7 @@ import {
   controlChanceSpan,
   cooldownLimit,
 } from '@/core/rules/skillRules';
-import { generateModBundle, missingTags, parseMoreKeys } from '@/core/generators/modGenerator';
+import { missingTags, parseMoreKeys } from '@/core/generators/modGenerator';
 import { validateModFiles } from '@/core/validator/modValidator';
 import { processUploadedIcon } from '@/core/media/webpOptimizer';
 import type {
@@ -92,13 +93,30 @@ const ROLE_NAMES: Record<ItemRole, Text> = {
 };
 
 export function ForgeWorkspace() {
+  const { items, addItem } = useForgeStore();
+  if (items.length > 0) return <ItemForge />;
+  return (
+    <div className="studio-card">
+      <h2 className="text-sm font-bold text-ink">{t('Mod chưa có pháp khí hay công pháp nào', 'This mod has no artifacts or techniques')}</h2>
+      <p className="mt-1 text-xs text-ink-muted">
+        {t('Vẫn xuất được mod nếu có nội dung ở tab 3.', 'You can still export it when tab 3 has content.')}
+      </p>
+      <button
+        type="button"
+        onClick={() => addItem()}
+        className="mt-3 inline-flex items-center gap-1 rounded-md bg-jade px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-jade/90"
+      >
+        <Plus className="h-3.5 w-3.5" /> {t('Thêm vật phẩm', 'Add item to mod')}
+      </button>
+    </div>
+  );
+}
+
+function ItemForge() {
   const {
-    lang,
     meta,
     items,
     selectedUid,
-    setDraft,
-    importedItems,
     carried,
     selectItem,
     addItem,
@@ -120,11 +138,7 @@ export function ForgeWorkspace() {
 
   const slug = useMemo(() => assignSlugs(items).slugs.get(item.uid)!, [items, item.uid]);
   const stages = useMemo(() => computeUpgradeStages(meta.id, item, slug), [meta.id, item, slug]);
-  // `lang` is a dependency because the generated texts and messages follow the interface language.
-  const bundle = useMemo(
-    () => generateModBundle(meta, items, setDraft, importedItems, carried),
-    [meta, items, setDraft, importedItems, carried, lang],
-  );
+  const bundle = useModBundle();
   const issues = useMemo(
     () => [...bundle.issues, ...validateModFiles(bundle.files)].filter((i) => i.severity !== 'info'),
     [bundle],
@@ -278,7 +292,6 @@ export function ForgeWorkspace() {
               </button>
               <button
                 type="button"
-                disabled={items.length <= 1}
                 onClick={() => deleteItem(item.uid)}
                 className="inline-flex items-center gap-1 rounded-md border border-border-warm bg-paper px-2.5 py-1.5 text-xs font-medium text-vermilion disabled:opacity-40"
               >
